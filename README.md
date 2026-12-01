@@ -24,7 +24,7 @@ App web para el celular que compara el precio de un juego en **Steam**, **Xbox**
 Abajo hay una barra con **🔥 Ofertas · ⭐ Mis juegos · ⚙️ Ajustes**. El buscador está siempre arriba (se achica al bajar). Todo entra en el ancho del celular, sin deslizar de costado. La app queda guardada en el celular: abre al instante aunque el servidor esté dormido o no haya señal, y se actualiza sola.
 
 ### Ofertas 🔥
-- Ofertas de Steam y Xbox desde **-20%** y de Nintendo eShop Argentina desde **-10%** (filtro **🍄 De Nintendo** para Mario, Zelda, Pokémon…), con portada, precio final y fecha de fin.
+- Ofertas de Steam y Xbox desde **-20%** y de Nintendo eShop Argentina desde **-10%** (filtro **🍄 Hechos por Nintendo** para Mario, Zelda, Pokémon…, aparece con "Todas las tiendas" o "Nintendo"), con portada, precio final y fecha de fin.
 - Se ven en **grilla de portadas** o en **lista** (botones ▦ / ☰).
 - **Órdenes:** 🆕 Recientes (agrupadas Hoy / Ayer / Esta semana / Antes) · ⭐ Más vendidos · 🔥 Mayor descuento · ⏰ Terminan pronto · 💲 Más baratos · 🏆 Mínimos históricos.
 - **Filtros:** eventos (Black Friday, ofertas de editor, rebajas de Steam… se detectan solos), porcentaje, tienda y género.

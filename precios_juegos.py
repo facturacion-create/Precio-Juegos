@@ -1958,7 +1958,7 @@ function alternarGuardado(clave) {
 
 let vista = leer("vista", "ofertas"), ofertas = null, filtroPct = Number(leer("pctMin", "") || 10), filtroTienda = leer("filtroTienda", "") || "todas", mostrarOfertas = 40;
 let ordenOfertas = leer("ordenOfertas", "") || "recientes", filtroGenero = leer("filtroGenero", "") || "todos", filtroEvento = leer("filtroEvento", "") || "todos";
-let modoOfertas = leer("modoOfertas", "") || "grilla";
+let modoOfertas = leer("modoOfertas", "") || "grilla", filtroEditor = leer("filtroEditor", "") || "todos";
 if (!["ofertas", "mis", "ajustes"].includes(vista)) vista = "ofertas";
 
 // "Termina el 25/11" si la oferta vence en los próximos 15 días
@@ -2022,14 +2022,18 @@ function pintarOfertas() {
   if (ofertas.cargando) return (ofertas.esperando ? '<div class="buscando"><span class="girador"></span>Preparando las ofertas… la app se acaba de despertar y puede tardar hasta un minuto.</div>' : "") + esqueletoOfertas();
   if (ofertas.error) return '<div class="vacio error">No se pudieron cargar las ofertas. Probá de nuevo en un rato.</div>';
   const tiendas = [...new Set(ofertas.items.map(i => i.tienda))];
-  if (filtroTienda !== "todas" && filtroTienda !== "propios" && !tiendas.includes(filtroTienda)) filtroTienda = "todas";
+  if (filtroTienda === "propios") { filtroTienda = "todas"; filtroEditor = "nintendo" }  // opción vieja
+  if (filtroTienda !== "todas" && !tiendas.includes(filtroTienda)) filtroTienda = "todas";
+  // "Hechos por Nintendo" es un filtro aparte: solo tiene sentido con todas las tiendas o con Nintendo.
+  const hayPropios = ofertas.items.some(i => i.de_nintendo) && (filtroTienda === "todas" || /nintendo/i.test(filtroTienda));
+  if (!hayPropios) filtroEditor = "todos";
   const cuenta = {};
   for (const i of ofertas.items) for (const g of i.generos || []) cuenta[g] = (cuenta[g] || 0) + 1;
   const generos = Object.keys(cuenta).sort((a, b) => cuenta[b] - cuenta[a]);
   // Eventos de la tienda elegida. Si el evento elegido no es de esa tienda (o terminó), se deja de filtrar por él.
-  const eventos = (ofertas.eventos || []).filter(e => filtroTienda === "todas" || e.tiendas.includes(filtroTienda === "propios" ? "Nintendo eShop" : filtroTienda));
+  const eventos = (ofertas.eventos || []).filter(e => filtroTienda === "todas" || e.tiendas.includes(filtroTienda));
   if (filtroEvento !== "todos" && !eventos.some(e => e.nombre === filtroEvento)) filtroEvento = "todos";
-  let lista = ofertas.items.filter(i => i.descuento >= filtroPct && (filtroTienda === "todas" || i.tienda === filtroTienda || (filtroTienda === "propios" && i.de_nintendo))
+  let lista = ofertas.items.filter(i => i.descuento >= filtroPct && (filtroTienda === "todas" || i.tienda === filtroTienda) && (filtroEditor === "todos" || i.de_nintendo)
     && (filtroGenero === "todos" || (i.generos || []).includes(filtroGenero))
     && (filtroEvento === "todos" || (i.eventos || []).includes(filtroEvento)));
   if (ordenOfertas === "recientes") lista = [...lista].sort((a, b) => (b.desde || "") > (a.desde || "") ? 1 : (b.desde || "") < (a.desde || "") ? -1 : (a.pop ?? 1) - (b.pop ?? 1));
@@ -2046,13 +2050,14 @@ function pintarOfertas() {
       <select data-filtro="${filtro}">${opciones.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(actual) ? " selected" : ""}>${esc(o[2] || o[1])}</option>`).join("")}</select></label>`;
   };
   const evSel = eventos.find(e => e.nombre === filtroEvento);
-  const hayFiltros = filtroPct != 10 || filtroTienda !== "todas" || filtroGenero !== "todos" || filtroEvento !== "todos";
+  const hayFiltros = filtroPct != 10 || filtroTienda !== "todas" || filtroEditor !== "todos" || filtroGenero !== "todos" || filtroEvento !== "todos";
   const ordenes = [["recientes", "🆕 Recientes"], ["populares", "⭐ Más vendidos"], ["descuento", "🔥 Mayor descuento"], ["termina", "⏰ Terminan pronto"], ["barato", "💲 Más baratos"], ["minimos", "🏆 Mínimos históricos"]];
   let html = `<div class="barra-filtros">
     ${pastilla("orden", ordenOfertas, "recientes", ordenes)}
     ${eventos.length ? pastilla("evento", filtroEvento, "todos", [["todos", "🎉 Eventos", "Todos los eventos"], ...eventos.map(e => [e.nombre, `${icono(e.nombre)} ${e.nombre}`, `${icono(e.nombre)} ${e.nombre} · ${e.tiendas.map(corto).join(", ")} (${e.n})`])]) : ""}
     ${pastilla("pct", filtroPct, 10, [[10, "Descuento", "Todos (Nintendo desde -10%, el resto desde -20%)"], ...[20, 30, 50, 70, 90].map(p => [p, `-${p}% o más`])])}
-    ${pastilla("tienda", filtroTienda, "todas", [["todas", "Tiendas", "Todas las tiendas"], ...tiendas.map(t => /nintendo/i.test(t) ? [t, "Nintendo", "Nintendo eShop (todos los juegos)"] : [t, corto(t)]), ...(ofertas.items.some(i => i.de_nintendo) ? [["propios", "🍄 Hechos por Nintendo", "🍄 Nintendo: solo los hechos por Nintendo (Mario, Zelda, Pokémon…)"]] : [])])}
+    ${pastilla("tienda", filtroTienda, "todas", [["todas", "Tiendas", "Todas las tiendas"], ...tiendas.map(t => [t, /nintendo/i.test(t) ? "Nintendo" : corto(t), t])])}
+    ${hayPropios ? pastilla("editor", filtroEditor, "todos", [["todos", "Juegos", "Todos los juegos"], ["nintendo", "🍄 Hechos por Nintendo", "🍄 Solo los hechos por Nintendo (Mario, Zelda, Pokémon…)"]]) : ""}
     ${pastilla("genero", filtroGenero, "todos", [["todos", "Géneros", "Todos los géneros"], ...generos.map(g => [g, g])])}
   </div>
   <div class="resumen-filtros"><span>${ofertas.vieja ? '<span class="actualizando">Actualizando… · </span>' : ""}${lista.length} ofertas${evSel && terminaTexto(evSel.termina) ? ` · <span class="vence">${esc(terminaTexto(evSel.termina))}</span>` : ""}</span>${hayFiltros ? `<button class="link-btn" id="limpiarFiltros">Limpiar filtros</button>` : ""}</div>`;
@@ -2343,6 +2348,7 @@ $("#res").addEventListener("change", e => {
   if (f === "evento") { filtroEvento = v; guardar("filtroEvento", v) }
   if (f === "pct") { filtroPct = Number(v); guardar("pctMin", v) }
   if (f === "tienda") { filtroTienda = v; guardar("filtroTienda", v) }
+  if (f === "editor") { filtroEditor = v; guardar("filtroEditor", v) }
   if (f === "genero") { filtroGenero = v; guardar("filtroGenero", v) }
   mostrarOfertas = 40; pintar();
 });
@@ -2383,8 +2389,8 @@ $("#res").addEventListener("click", e => {
   if (el.dataset.modo) { modoOfertas = el.dataset.modo; guardar("modoOfertas", modoOfertas); pintar() }
   else if (el.id === "verTodos") { verTodos = true; pintar() }
   else if (el.id === "limpiarFiltros") {
-    filtroPct = 10; filtroTienda = "todas"; filtroGenero = "todos"; filtroEvento = "todos";
-    for (const k of ["pctMin", "filtroTienda", "filtroGenero", "filtroEvento"]) guardar(k, "");
+    filtroPct = 10; filtroTienda = "todas"; filtroGenero = "todos"; filtroEvento = "todos"; filtroEditor = "todos";
+    for (const k of ["pctMin", "filtroTienda", "filtroEditor", "filtroGenero", "filtroEvento"]) guardar(k, "");
     mostrarOfertas = 40; pintar();
   }
   else if (el.id === "masOfertas") { mostrarOfertas += 40; pintar() }
