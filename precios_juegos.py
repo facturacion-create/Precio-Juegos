@@ -1821,16 +1821,24 @@ const logo = t => `<span class="logo-t st-${claseTienda(t)}" title="${esc(t)}">$
 const mesCorto = iso => { try { return new Date(iso + "T12:00:00").toLocaleDateString("es-AR", {month: "short", year: "numeric"}) } catch { return "" } };
 
 /* ---------- Dólar y ajustes ---------- */
+function aplicarDolar(d) {
+  dolar = d;
+  const sel = $("#tipoDolar"); sel.innerHTML = "";
+  const etiquetas = {oficial: "Tarjeta (oficial)", bolsa: "Tus dólares (MEP)"};
+  for (const [k, nombre] of Object.entries(etiquetas)) if (dolar[k]) sel.add(new Option(nombre, k));
+  const g = leer("tipoDolar2", "oficial");
+  sel.value = dolar[g] ? g : "oficial";
+}
+// La última cotización queda guardada: los precios salen bien desde el primer momento.
+try { const d = JSON.parse(leer("dolarGuardado", "null")); if (d && d.oficial) aplicarDolar(d) } catch {}
 async function cargarDolar() {
   try {
-    const r = await fetch("/api/dolar"); dolar = await r.json();
-    if (dolar.error) throw 0;
-    const sel = $("#tipoDolar"); sel.innerHTML = "";
-    const etiquetas = {oficial: "Tarjeta (oficial)", bolsa: "Tus dólares (MEP)"};
-    for (const [k, nombre] of Object.entries(etiquetas)) if (dolar[k]) sel.add(new Option(nombre, k));
-    const g = leer("tipoDolar2", "oficial");
-    sel.value = dolar[g] ? g : "oficial";
-  } catch { dolar = null }
+    const texto = await (await fetch("/api/dolar")).text();
+    const d = JSON.parse(texto);
+    if (d.error) throw 0;
+    if (texto === leer("dolarGuardado", "")) return;  // igual que la guardada: no hace falta redibujar
+    guardar("dolarGuardado", texto); aplicarDolar(d);
+  } catch { if (dolar) return; dolar = null }
   actualizarAjustes(); pintar();
 }
 
@@ -1991,6 +1999,9 @@ async function cargarOfertas() {
       const texto = await (await fetch(`/api/descuentos?pais=${pais}`)).text();
       const r = JSON.parse(texto);
       if (r.items) {
+        if (ofertas.vieja && texto === leer("ofertasGuardadas2", "")) {  // no cambió nada: solo sacar el "Actualizando…"
+          ofertas.vieja = false; document.querySelector(".actualizando")?.remove(); return;
+        }
         try { localStorage.removeItem("ofertasGuardadas"); localStorage.setItem("ofertasGuardadas2", texto) } catch {}
         ofertas = expandir(r); pintar();
         return;
@@ -2044,10 +2055,10 @@ function pintarOfertas() {
     ${pastilla("orden", ordenOfertas, "recientes", ordenes)}
     ${eventos.length ? pastilla("evento", filtroEvento, "todos", [["todos", "🎉 Eventos", "Todos los eventos"], ...eventos.map(e => [e.nombre, `${icono(e.nombre)} ${e.nombre}`, `${icono(e.nombre)} ${e.nombre} · ${e.tiendas.map(corto).join(", ")} (${e.n})`])]) : ""}
     ${pastilla("pct", filtroPct, 10, [[10, "Descuento", "Todos (Nintendo desde -10%, el resto desde -20%)"], ...[20, 30, 50, 70, 90].map(p => [p, `-${p}% o más`])])}
-    ${pastilla("tienda", filtroTienda, "todas", [["todas", "Tiendas", "Todas las tiendas"], ...tiendas.map(t => [t, corto(t)]), ...(ofertas.items.some(i => i.de_nintendo) ? [["propios", "🍄 De Nintendo", "🍄 Juegos de Nintendo (Mario, Zelda, Pokémon…)"]] : [])])}
+    ${pastilla("tienda", filtroTienda, "todas", [["todas", "Tiendas", "Todas las tiendas"], ...tiendas.map(t => /nintendo/i.test(t) ? [t, "Nintendo", "Nintendo eShop (todos los juegos)"] : [t, corto(t)]), ...(ofertas.items.some(i => i.de_nintendo) ? [["propios", "🍄 Hechos por Nintendo", "🍄 Nintendo: solo los hechos por Nintendo (Mario, Zelda, Pokémon…)"]] : [])])}
     ${pastilla("genero", filtroGenero, "todos", [["todos", "Géneros", "Todos los géneros"], ...generos.map(g => [g, g])])}
   </div>
-  <div class="resumen-filtros"><span>${ofertas.vieja ? "Actualizando… · " : ""}${lista.length} ofertas${evSel && terminaTexto(evSel.termina) ? ` · <span class="vence">${esc(terminaTexto(evSel.termina))}</span>` : ""}</span>${hayFiltros ? `<button class="link-btn" id="limpiarFiltros">Limpiar filtros</button>` : ""}</div>`;
+  <div class="resumen-filtros"><span>${ofertas.vieja ? '<span class="actualizando">Actualizando… · </span>' : ""}${lista.length} ofertas${evSel && terminaTexto(evSel.termina) ? ` · <span class="vence">${esc(terminaTexto(evSel.termina))}</span>` : ""}</span>${hayFiltros ? `<button class="link-btn" id="limpiarFiltros">Limpiar filtros</button>` : ""}</div>`;
 
   // En "Recientes", separar por Hoy / Ayer / Esta semana / Antes
   const grupoDe = i => {
@@ -2155,14 +2166,14 @@ async function revisarBiblioteca() {
   const b = biblioteca();
   if (!b.length || revisando) return;
   for (let i = 0; i < b.length; i++) {
-    revisando = `Revisando precios ${i + 1}/${b.length}…`; if (!ultimo) pintar();
+    revisando = `Revisando precios ${i + 1}/${b.length}…`; if (!ultimo && vista === "mis") pintar();
     try {
       const r = await fetch(`/api/buscar?q=${encodeURIComponent(b[i].titulo)}&pais=${b[i].pais}`);
       actualizarEnBiblioteca(await r.json(), b[i].clave);
     } catch {}
   }
   revisando = ""; guardar("ultimaRevision", String(Date.now()));
-  if (!ultimo) pintar();
+  if (!ultimo) pintar(); else actualizarBarra();
 }
 async function actualizarTodo() { await revisarBiblioteca() }
 
@@ -2233,17 +2244,20 @@ function actualizarBarra() {
   $("#ajustes").hidden = !!ultimo || vista !== "ajustes";
 }
 
+// Solo se reemplaza la pantalla si cambió algo (si no, las imágenes titilan).
+let htmlAnterior = "";
+function poner(res, html) { if (html !== htmlAnterior) { htmlAnterior = html; res.innerHTML = html } }
 function pintar() {
   actualizarBarra();
   const res = $("#res");
-  if (!ultimo) { res.innerHTML = pintarInicio(); return }
+  if (!ultimo) { poner(res, pintarInicio()); return }
   const volver = '<button class="volver" id="volver">← Volver</button>';
-  if (ultimo.cargando) { res.innerHTML = `<div class="angosto">${volver}<div class="esq esq-hero"></div><div class="esq esq-fila"></div><div class="esq esq-fila"></div><div class="esq esq-fila"></div></div>`; return }
-  if (ultimo.error) { res.innerHTML = `<div class="angosto">${volver}<div class="vacio error">${esc(ultimo.error)}</div></div>`; return }
+  if (ultimo.cargando) { poner(res, `<div class="angosto">${volver}<div class="esq esq-hero"></div><div class="esq esq-fila"></div><div class="esq esq-fila"></div><div class="esq esq-fila"></div></div>`); return }
+  if (ultimo.error) { poner(res, `<div class="angosto">${volver}<div class="vacio error">${esc(ultimo.error)}</div></div>`); return }
   if (!ultimo.juegos.length) {
-    res.innerHTML = `<div class="angosto">${volver}` + (ultimo.parcial
+    poner(res, `<div class="angosto">${volver}` + (ultimo.parcial
       ? '<div class="buscando"><span class="girador"></span>Buscando en las tiendas…</div><div class="esq esq-fila"></div><div class="esq esq-fila"></div>'
-      : `<div class="vacio"><span class="ico">🤷</span>No encontré "${esc(ultimo.consulta)}" en ninguna tienda.<br>Probá con menos palabras o con el nombre en inglés.</div>`) + "</div>";
+      : `<div class="vacio"><span class="ico">🤷</span>No encontré "${esc(ultimo.consulta)}" en ninguna tienda.<br>Probá con menos palabras o con el nombre en inglés.</div>`) + "</div>");
     return;
   }
   const conImp = esAR() && $("#imp").value !== "0";
@@ -2273,7 +2287,7 @@ function pintar() {
     }).join("");
     if (visibles.length < ultimo.juegos.length) html += `<div class="mas"><button class="btn sec" id="verTodos">Ver todos (${ultimo.juegos.length})</button></div>`;
   }
-  res.innerHTML = `<div class="angosto">${html}</div>`;
+  poner(res, `<div class="angosto">${html}</div>`);
   if (!ultimo.parcial) for (const g of ultimo.juegos) if (enBiblioteca(g.clave)) { actualizarEnBiblioteca(ultimo, g.clave); marcarVista(g.clave) }
 }
 
