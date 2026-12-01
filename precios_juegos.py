@@ -883,21 +883,23 @@ def _descuentos_steam(pais):
 
 def _descuentos_nintendo(pais, minimo):
     """Ofertas de la eShop (EE.UU. según Algolia) con el precio de cada región."""
+    # Se revisan TODAS las ofertas de EE.UU. (~4.000) y después el precio
+    # real en Argentina: el porcentaje de acá puede ser distinto (o no estar en oferta).
     url = f"https://{ALGOLIA_APP.lower()}-dsn.algolia.net/1/indexes/*/queries"
-    datos = http_json(
-        url,
-        data={"requests": [{
-            "indexName": "store_game_en_us", "query": "",
-            "params": urllib.parse.urlencode({
-                "hitsPerPage": 100,
-                "filters": 'topLevelFilters:"Deals"',
-                "numericFilters": f"price.percentOff>={minimo}",
-            }),
-        }]},
-        headers={"x-algolia-application-id": ALGOLIA_APP, "x-algolia-api-key": ALGOLIA_KEY},
-    )
+    campos = "title,nsuid,url,dlcType,platformCode,gameGenreLabels,popularityRank,productImage,productImageSquare"
+
+    # Algolia no deja pasar de 1.000 resultados por consulta: se pide por tramos de porcentaje.
+    def tramo(desde, hasta, pag):
+        return {"indexName": "store_game_en_us", "query": "", "params": urllib.parse.urlencode({
+            "hitsPerPage": 500, "page": pag, "filters": 'topLevelFilters:"Deals"', "attributesToRetrieve": campos,
+            "numericFilters": f"price.percentOff>={desde},price.percentOff<{hasta}"})}
+
+    cortes = (0, 20, 30, 40, 50, 60, 70, 80, 90, 101)
+    datos = http_json(url, data={"requests": [tramo(a, b, pag) for a, b in zip(cortes, cortes[1:]) for pag in (0, 1)]},
+                      headers={"x-algolia-application-id": ALGOLIA_APP, "x-algolia-api-key": ALGOLIA_KEY})
+    hits = [h for r in datos["results"] for h in r.get("hits", [])]
     juegos = {}
-    for h_ in datos["results"][0].get("hits", []):
+    for h_ in hits:
         nsuid = str(h_.get("nsuid") or "")
         if not nsuid.isdigit() or (h_.get("dlcType") and h_.get("dlcType") != "ROM Bundle"):
             continue
@@ -913,8 +915,16 @@ def _descuentos_nintendo(pais, minimo):
     ids = list(juegos)
     for region in regiones:
         nombre = "Nintendo eShop " + ("EE.UU." if region == "US" else PAISES[region]["nombre"]) if len(regiones) > 1 else "Nintendo eShop"
-        for i in range(0, len(ids), 50):  # la API acepta hasta 50 por consulta
-            for nsuid, pr in _nintendo_precios(ids[i:i + 50], region).items():
+        def precios(tanda, region=region):
+            try:
+                return _nintendo_precios(tanda, region)
+            except Exception as e:
+                print(f"[nintendo ofertas] {type(e).__name__}: {e}", file=sys.stderr)
+                return {}
+        with ThreadPoolExecutor(max_workers=6) as ex:  # la API acepta hasta 50 por consulta
+            tandas = list(ex.map(precios, [ids[i:i + 50] for i in range(0, len(ids), 50)]))
+        for tanda in tandas:
+            for nsuid, pr in tanda.items():
                 if not pr["precio_original"]:
                     continue  # en esta región no está en oferta
                 pct = round((1 - pr["precio"] / pr["precio_original"]) * 100)
@@ -1102,7 +1112,7 @@ def _descuentos_xbox_web(pais):
     return list(items.values())
 
 
-def mega_descuentos(pais, minimo=30):
+def mega_descuentos(pais, minimo=20):
     def traer():
         items, errores = [], []
         for nombre, f in (("Steam", lambda: _descuentos_steam(pais)),
@@ -1552,6 +1562,7 @@ details>summary::-webkit-details-marker{display:none}
 .etq-mejor{display:table;font-size:.7rem;font-weight:700;color:var(--ok);border:1px solid var(--ok);border-radius:99px;padding:0 7px;margin-top:4px}
 .fila .precio.rebajado{color:var(--ok)}
 .jprecio.rebajado{color:var(--ok)}
+.detalle li .rebajado, li .rebajado{color:var(--ok);font-weight:600}
 .jprecio small b{color:var(--ok);font-weight:700}
 .fila>summary::after{content:"›";color:var(--sub);font-size:1.3rem;transition:transform .15s}
 .fila[open]>summary::after{transform:rotate(90deg)}
@@ -1748,7 +1759,10 @@ function elegir(t, clave) {
   const mismos = t.resultados.filter(r => r.clave === clave && r.tipo !== "extra");
   if (!mismos.length) return null;
   const hayPago = mismos.some(r => r.precio > 0);
-  mismos.sort((a, b) => (a.tipo !== "juego") - (b.tipo !== "juego") || (hayPago ? (a.precio <= 0) - (b.precio <= 0) : 0) || a.precio - b.precio);
+  mismos.sort((a, b) => (a.tipo !== "juego") - (b.tipo !== "juego") || (hayPago ? (a.precio <= 0) - (b.precio <= 0) : 0) || a.precio - b.precio || !a.precio_original - !b.precio_original);
+  // Si otra edición (ej. Deluxe) está en oferta y sale lo mismo o menos, conviene más: va primero.
+  const i = mismos.findIndex(r => r.precio_original && r.precio > 0 && r.precio <= mismos[0].precio);
+  if (i > 0) mismos.unshift(mismos.splice(i, 1)[0]);
   return {it: mismos[0], otras: mismos.slice(1)};
 }
 
@@ -1812,7 +1826,7 @@ function alternarGuardado(clave) {
   guardarBiblioteca(b); pintar(); sincronizarAvisos();
 }
 
-let vista = leer("vista", "mis"), ofertas = null, filtroPct = Number(leer("filtroPct", "") || 50), filtroTienda = leer("filtroTienda", "") || "todas", mostrarOfertas = 40;
+let vista = leer("vista", "mis"), ofertas = null, filtroPct = Number(leer("filtroPct", "") || 20), filtroTienda = leer("filtroTienda", "") || "todas", mostrarOfertas = 40;
 let ordenOfertas = leer("ordenOfertas", "") || "recientes", filtroGenero = leer("filtroGenero", "") || "todos", filtroEvento = leer("filtroEvento", "") || "todos";
 
 // "Termina el 25/11" si la oferta vence en los próximos 15 días
@@ -1884,12 +1898,12 @@ function pintarOfertas() {
       <select data-filtro="${filtro}">${opciones.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(actual) ? " selected" : ""}>${esc(o[2] || o[1])}</option>`).join("")}</select></label>`;
   };
   const evSel = eventos.find(e => e.nombre === filtroEvento);
-  const hayFiltros = filtroPct != 50 || filtroTienda !== "todas" || filtroGenero !== "todos" || filtroEvento !== "todos";
+  const hayFiltros = filtroPct != 20 || filtroTienda !== "todas" || filtroGenero !== "todos" || filtroEvento !== "todos";
   const ordenes = [["recientes", "🆕 Recientes"], ["populares", "⭐ Más vendidos"], ["descuento", "🔥 Mayor descuento"], ["termina", "⏰ Terminan pronto"], ["barato", "💲 Más baratos"]];
   let html = `<div class="ordenes">${ordenes.map(([v, t]) => `<button class="orden${v === ordenOfertas ? " activa" : ""}" data-orden="${v}">${t}</button>`).join("")}</div>
   <div class="barra-filtros">
     ${eventos.length ? pastilla("evento", filtroEvento, "todos", [["todos", "🎉 Eventos", "Todos los eventos"], ...eventos.map(e => [e.nombre, `${icono(e.nombre)} ${e.nombre}`, `${icono(e.nombre)} ${e.nombre} · ${e.tiendas.map(corto).join(", ")} (${e.n})`])]) : ""}
-    ${pastilla("pct", filtroPct, 50, [30, 50, 70, 90].map(p => [p, `-${p}% o más`]))}
+    ${pastilla("pct", filtroPct, 20, [20, 30, 50, 70, 90].map(p => [p, `-${p}% o más`]))}
     ${pastilla("tienda", filtroTienda, "todas", [["todas", "Tiendas", "Todas las tiendas"], ...tiendas.map(t => [t, corto(t)])])}
     ${pastilla("genero", filtroGenero, "todos", [["todos", "Géneros", "Todos los géneros"], ...generos.map(g => [g, g])])}
   </div>
@@ -2036,7 +2050,7 @@ function pintarDetalle(g) {
     const det = [`<p><a class="link" href="${esc(it.url)}" target="_blank" rel="noopener">Ver en la tienda ↗</a></p>`];
     if (c.original) det.push(`<p>En oferta: antes <span class="tachado">${fmt(c.original, c.moneda)}</span></p>`);
     if (c.partes.length) det.push(`<p>${c.partes.map(esc).join("<br>")}</p>`);
-    if (otras.length) det.push(`<p>Otras ediciones en esta tienda:</p><ul>${otras.map(o => `<li><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.titulo)}</a>: ${fmt(calcular(o).valor, calcular(o).moneda)}</li>`).join("")}</ul>`);
+    if (otras.length) det.push(`<p>Otras ediciones en esta tienda:</p><ul>${otras.map(o => `<li><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.titulo)}</a>: ${o.precio_original ? `<span class="rebajado">${fmt(calcular(o).valor, calcular(o).moneda)} <b>-${Math.round((1 - o.precio / o.precio_original) * 100)}%</b></span>` : fmt(calcular(o).valor, calcular(o).moneda)}</li>`).join("")}</ul>`);
     if (f.t.aviso) det.push(`<p class="warn">${esc(f.t.aviso)}</p>`);
     return `<details class="fila${f === mejor ? " mejor" : ""}"><summary>
       <span><span class="tienda">${esc(f.nombre)}</span>${f === mejor ? '<span class="etq-mejor">Más barato</span>' : ""}${nota ? `<span class="nota">${esc(nota)}</span>` : ""}</span>
@@ -2660,6 +2674,8 @@ def revisar_alertas(pais="AR"):
                     if c not in juegos_vistos:
                         juegos_vistos.add(c)
                         nuevas.append(i)
+                if len(nuevas) > 300:
+                    nuevas = []  # cambio grande en la lista (ej. se suman tiendas): se toma como nuevo punto de partida
                 if nuevas:
                     if lineas:
                         lineas += ["", "━━━━━━━━━━", ""]
@@ -2709,7 +2725,7 @@ def armar_ofertas(pais):
         _armando.add(pais)
     try:
         with _cache_lock:
-            _cache.pop(("descuentos", pais, 30), None)
+            _cache.pop(("descuentos", pais, 20), None)
         datos = dict(mega_descuentos(pais), actualizado=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         marcar_recientes(datos["items"])
         _ofertas_listas[pais] = datos

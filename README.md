@@ -20,7 +20,7 @@ App web para el celular que compara el precio de un juego en **Steam**, **Xbox**
 - Al abrir la app revisa solos tus juegos y muestra arriba un **aviso verde** si alguno está en oferta (con **NUEVO** si la oferta no estaba antes).
 
 ### Mega descuentos 🔥
-- Ofertas de **30% o más** de Steam, Xbox y Nintendo eShop Argentina, con portada, precio final y fecha de fin.
+- Ofertas de **20% o más** de Steam, Xbox y Nintendo eShop Argentina, con portada, precio final y fecha de fin.
 - **Órdenes:** 🆕 Recientes (agrupadas Hoy / Ayer / Esta semana / Antes) · ⭐ Más vendidos · 🔥 Mayor descuento · ⏰ Terminan pronto · 💲 Más baratos.
 - **Filtros:** eventos (Black Friday, ofertas de editor, rebajas de Steam… se detectan solos), porcentaje, tienda y género.
 - Tocá una oferta para compararla en todas las tiendas.
