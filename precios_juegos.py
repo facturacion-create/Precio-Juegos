@@ -23,7 +23,9 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+import hashlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date
 from difflib import SequenceMatcher, get_close_matches
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -425,15 +427,15 @@ def portada_xbox(prod):
         imgs.setdefault(im.get("ImagePurpose"), "https:" + im["Uri"] if im.get("Uri", "").startswith("//") else im.get("Uri"))
     banner = imgs.get("TitledHeroArt") or imgs.get("SuperHeroArt") or imgs.get("BoxArt") or imgs.get("Poster")
     mini = imgs.get("BoxArt") or imgs.get("FeaturePromotionalSquareArt") or imgs.get("Poster") or banner
-    return (banner + "?w=800" if banner else None), (mini + "?w=160&h=160" if mini else None)
+    return (banner + "?w=800" if banner else None), (mini + "?w=240&h=240" if mini else None)
 
 
 def portada_nintendo(hit):
     img, cuadrada = hit.get("productImage"), hit.get("productImageSquare")
     banner = f"https://assets.nintendo.com/image/upload/ar_16:9,c_fill,w_800/f_auto/q_auto/{img}" if img else None
     if cuadrada and not cuadrada.startswith("http"):
-        cuadrada = f"https://assets.nintendo.com/image/upload/c_fill,w_160,h_160/f_auto/q_auto/{cuadrada}"
-    mini = cuadrada or (f"https://assets.nintendo.com/image/upload/c_fill,w_160,h_160/f_auto/q_auto/{img}" if img else None)
+        cuadrada = f"https://assets.nintendo.com/image/upload/c_fill,w_240,h_240/f_auto/q_auto/{cuadrada}"
+    mini = cuadrada or (f"https://assets.nintendo.com/image/upload/c_fill,w_240,h_240/f_auto/q_auto/{img}" if img else None)
     return banner, mini
 
 
@@ -488,6 +490,8 @@ def buscar_steam(consulta, pais):
         d = detalles.get(it.pop("_id", None))
         if d is not None and d.get("tipo") not in (0, None):
             it["_tipo"] = "extra"
+        if d and d.get("imagen"):
+            it["imagen"] = it["mini"] = d["imagen"]
     return resultado_tienda(
         "Steam", preparar(consulta, items)[:10],
         buscar_url="https://store.steampowered.com/search/?term=" + urllib.parse.quote(consulta),
@@ -779,6 +783,14 @@ def _popularidad(items, clave, mayor_es_mejor=False):
         i.pop(clave, None)
 
 
+def _steam_header(assets):
+    """La portada real (los juegos nuevos la tienen en una carpeta con código, no en /header.jpg)."""
+    formato, archivo = assets.get("asset_url_format"), assets.get("header")
+    if not (formato and archivo):
+        return None
+    return "https://shared.akamai.steamstatic.com/store_item_assets/" + formato.replace("${FILENAME}", archivo)
+
+
 def _steam_items(appids, pais):
     """Nombre, precio, descuento, fin de la oferta y etiquetas de muchos juegos de
     Steam de una sola vez (de a 50)."""
@@ -787,7 +799,7 @@ def _steam_items(appids, pais):
     for k in range(0, len(appids), 50):
         entrada = {"ids": [{"appid": a} for a in appids[k:k + 50]],
                    "context": {"language": "spanish", "country_code": pais},
-                   "data_request": {"include_basic_info": True, "include_tag_count": 8}}
+                   "data_request": {"include_basic_info": True, "include_tag_count": 8, "include_assets": True}}
         url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?" + urllib.parse.urlencode(
             {"input_json": json.dumps(entrada)})
         try:
@@ -805,6 +817,7 @@ def _steam_items(appids, pais):
                 "pct": op.get("discount_pct") or 0,
                 "termina": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(fin)) if fin else None,
                 "tags": it.get("tagids") or [],
+                "imagen": _steam_header(it.get("assets") or {}),
             }
     return salida
 
@@ -876,7 +889,10 @@ def _descuentos_steam(pais):
         })
     detalles = _steam_items([i["url"].rstrip("/").rsplit("/", 1)[1] for i in items], pais)
     for i in items:
-        i["termina"] = (detalles.get(int(i["url"].rstrip("/").rsplit("/", 1)[1])) or {}).get("termina")
+        d = detalles.get(int(i["url"].rstrip("/").rsplit("/", 1)[1])) or {}
+        i["termina"] = d.get("termina")
+        if d.get("imagen"):
+            i["mini"] = d["imagen"]
     _popularidad(items, "_rango")  # vienen ordenados por más vendidos
     return items
 
@@ -1105,7 +1121,7 @@ def _descuentos_xbox_web(pais):
                     "precio_original": float(compra["msrp"]), "moneda": compra.get("currency", ""),
                     "descuento": round((1 - compra["listPrice"] / compra["msrp"]) * 100),
                     "url": f"https://www.xbox.com/{locale}/games/store/x/{pid}",
-                    "mini": caja + "?w=160&h=160" if caja else None,
+                    "mini": caja + "?w=240&h=240" if caja else None,
                     "generos": generos_de(x.get("categories") or []), "termina": termina, "eventos": [],
                 }
             if eventos.get(canal) and eventos[canal] not in it["eventos"]:
@@ -1146,7 +1162,7 @@ def mega_descuentos(pais, minimo=20):
                         it = por_url[url] = {
                             "tienda": "Steam", "titulo": d["nombre"], "precio": d["final"],
                             "precio_original": d["original"], "moneda": "USD" if pais == "AR" else "",
-                            "descuento": d["pct"], "url": url, "mini": portada_steam(a)[1],
+                            "descuento": d["pct"], "url": url, "mini": d.get("imagen") or portada_steam(a)[1],
                             "generos": generos_de([etiquetas.get(t, "") for t in d["tags"]]),
                             "termina": d["termina"], "pop": 1.0,
                         }
@@ -1365,7 +1381,9 @@ def fusionar(tiendas, nuevas, consulta):
         t["coincide"] = bool(t["resultados"]) and t["resultados"][0]["puntaje"] >= PUNTAJE_MINIMO
 
 
-def buscar_todo(consulta, pais):
+def buscar_todo(consulta, pais, parcial=None):
+    """parcial(datos): si se pasa, se llama a medida que responde cada tienda
+    (para mostrar resultados antes de que termine la más lenta)."""
     original = consulta
     consulta = expandir_consulta(consulta)
 
@@ -1373,10 +1391,19 @@ def buscar_todo(consulta, pais):
 
     def hacer():
         nonlocal consulta
-        tareas = [_pool.submit(_seguro, nombre, f, consulta, pais) for nombre, f in BUSCADORES.items()]
-        tiendas = []
-        for t in tareas:
-            tiendas.extend(t.result())
+        tareas = {_pool.submit(_seguro, nombre, f, consulta, pais): nombre for nombre, f in BUSCADORES.items()}
+        listas = {}
+        for fut in as_completed(tareas):
+            listas[tareas[fut]] = fut.result()
+            if parcial and len(listas) < len(BUSCADORES):
+                try:
+                    vistas = [t for n in BUSCADORES if n in listas for t in listas[n]]
+                    esperando = [dict(resultado_tienda(n), ok=False, cargando=True) for n in BUSCADORES if n not in listas]
+                    parcial({"consulta": original, "buscado": consulta, "corregido": False, "pais": pais, "parcial": True,
+                             "tiendas": vistas + esperando, "juegos": detectar_juegos(vistas)})
+                except Exception as e:
+                    print(f"[parcial] {type(e).__name__}: {e}", file=sys.stderr)
+        tiendas = [t for n in BUSCADORES for t in listas[n]]
 
         # Errores de tipeo: si nada coincide bien, probar con la búsqueda corregida.
         # Las palabras que aparecen en lo que ya devolvieron las tiendas no se corrigen.
@@ -1463,6 +1490,28 @@ def icono(ruta):
     return _iconos[archivo], tipo
 
 
+# Service worker: guarda la app en el celular para que abra al instante (aunque el
+# servidor esté dormido o no haya señal) y se actualiza sola cuando hay conexión.
+SERVICE_WORKER = r"""
+const CACHE = "precios-v3";
+self.addEventListener("install", e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(["/", "/icon-192.png?v=2"]))) });
+self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+self.addEventListener("fetch", e => {
+  const u = new URL(e.request.url);
+  if (e.request.method !== "GET" || u.origin !== location.origin) return;
+  if (u.pathname === "/") {
+    // La versión nueva si llega rápido; si no, la guardada (y se actualiza para la próxima).
+    const red = fetch(e.request).then(r => { if (r.ok) { const c = r.clone(); caches.open(CACHE).then(k => k.put("/", c)) } return r });
+    e.respondWith(caches.match("/").then(guardada => guardada
+      ? Promise.race([red.catch(() => guardada), new Promise(ok => setTimeout(() => ok(guardada), 2500))])
+      : red));
+  } else if (/\.(png|svg)$|manifest/.test(u.pathname)) {
+    e.respondWith(caches.match(e.request).then(g => g || fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(k => k.put(e.request, c)); return r })));
+  }
+});
+"""
+
+
 MANIFEST = {
     "name": "Precios de Juegos",
     "short_name": "Precios",
@@ -1487,208 +1536,272 @@ HTML = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Precios de Juegos</title>
-<meta name="theme-color" content="#7c3aed">
+<meta name="theme-color" content="#6d28d9">
 <link rel="manifest" href="/manifest.json?v=2">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png?v=2">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=2">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Precios">
 <style>
-:root{--bg:#f4f4f7;--card:#fff;--txt:#17171c;--sub:#6b6b78;--borde:#e3e3ea;--acento:#7c3aed;--ok:#0f9d58;--okbg:#e7f6ee;--warn:#b45309;--err:#c62828}
-@media (prefers-color-scheme: dark){:root{--bg:#0f0f14;--card:#1a1a22;--txt:#ececf1;--sub:#9a9aa8;--borde:#2c2c38;--acento:#a78bfa;--ok:#34d399;--okbg:#10291f;--warn:#fbbf24;--err:#f87171}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px;padding-top:max(16px,env(safe-area-inset-top));padding-bottom:40px}
-main{max-width:640px;margin:0 auto}
-h1{font-size:1.2rem;margin:0;cursor:pointer}
-.cabecera{display:flex;justify-content:space-between;align-items:center;margin:2px 0 12px}
-.btn-ajustes{background:var(--card);border:1px solid var(--borde);color:var(--txt);border-radius:12px;padding:6px 10px;font-size:1rem}
-.ajustes>summary{display:none}
-.ajustes[open]{background:var(--card);border:1px solid var(--borde);border-radius:14px;padding:10px 12px 12px}
-h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--sub);margin:22px 0 8px;font-weight:600}
+:root{--bg:#f3f2f8;--card:#fff;--txt:#17171c;--sub:#6b6b78;--borde:#e6e4ee;--chip:#efedf6;--acento:#7c3aed;--acento2:#4f46e5;--ok:#0f9d58;--okbg:#e7f6ee;--warn:#c2410c;--err:#dc2626;--barra:rgba(255,255,255,.86);--sombra:0 1px 2px rgba(20,10,50,.06),0 4px 14px rgba(20,10,50,.06);--campo:#fff;--campo-txt:#17171c}
+@media (prefers-color-scheme: dark){:root{--bg:#0d0c12;--card:#18171f;--txt:#ececf1;--sub:#9d9cab;--borde:#2a2935;--chip:#24232e;--acento:#a78bfa;--acento2:#818cf8;--ok:#34d399;--okbg:#0f2a20;--warn:#fb923c;--err:#f87171;--barra:rgba(20,19,27,.86);--sombra:0 1px 2px rgba(0,0,0,.4),0 4px 14px rgba(0,0,0,.25);--campo:#232230;--campo-txt:#ececf1}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{overflow-x:clip;max-width:100%}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:anywhere}
 a{color:inherit}
-form{display:flex;gap:8px}
-input,select,button{font:inherit;border-radius:12px;border:1px solid var(--borde);background:var(--card);color:var(--txt);padding:12px}
-input{flex:1;min-width:0;width:100%}
-.campo{position:relative;flex:1;min-width:0;display:flex}
-.sugerencias{position:absolute;left:0;right:0;top:calc(100% + 4px);background:var(--card);border:1px solid var(--borde);border-radius:12px;z-index:20;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.18)}
-.sug{display:block;width:100%;text-align:left;background:none;color:var(--txt);border:none;border-bottom:1px solid var(--borde);border-radius:0;padding:11px 12px;font-weight:400;font-size:.95rem}
-.sug:last-child{border-bottom:none}
-button{background:var(--acento);color:#fff;border:none;font-weight:600;cursor:pointer}
-button.sec{background:var(--card);color:var(--acento);border:1px solid var(--borde);padding:8px 12px;font-size:.9rem}
+input,select,button{font:inherit;color:inherit}
+button{cursor:pointer;border:none;background:none;padding:0}
 details>summary{cursor:pointer;list-style:none}
 details>summary::-webkit-details-marker{display:none}
-/* Ajustes */
-.ajustes{margin:10px 0 0;font-size:.85rem;color:var(--sub)}
-.ajustes>summary{padding:4px 0}
-.ajustes>summary::after{content:" ▾"}
-.ajustes[open]>summary::after{content:" ▴"}
-.grilla{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
-.grilla label{display:flex;flex-direction:column;gap:4px;font-size:.78rem}
-.grilla label.ancho{grid-column:1/-1}
-.grilla select{padding:10px;font-size:.92rem;width:100%}
-.cot{font-size:.8rem;margin-top:8px}
-/* Resultado */
-.jcard{background:var(--card);border:1px solid var(--borde);border-radius:16px;margin:8px 0;overflow:hidden}
-.jcard>summary{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:13px 14px}
+img{max-width:100%}
+/* ---------- Encabezado ---------- */
+.top{position:sticky;top:0;z-index:30;background:linear-gradient(135deg,#7c3aed 0%,#5b21b6 55%,#4338ca 100%);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 14px;border-radius:0 0 22px 22px;box-shadow:0 6px 20px rgba(76,29,149,.25)}
+.top-in{max-width:960px;margin:0 auto}
+.fila1{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;max-height:40px;overflow:hidden;transition:max-height .2s,margin .2s,opacity .2s}
+.top.compacta .fila1{max-height:0;margin-bottom:0;opacity:0}
+h1{font-size:1.12rem;margin:0;cursor:pointer;font-weight:800;letter-spacing:-.01em;white-space:nowrap}
+.cot-chip{background:rgba(255,255,255,.17);border-radius:99px;padding:4px 10px;font-size:.76rem;font-weight:600;white-space:nowrap}
+.buscador{position:relative;display:block}
+.buscador input{width:100%;border:none;border-radius:16px;background:var(--campo);color:var(--campo-txt);padding:13px 52px 13px 42px;font-size:16px;box-shadow:0 2px 10px rgba(0,0,0,.12);outline:none;-webkit-appearance:none;appearance:none}
+.buscador input::-webkit-search-cancel-button{display:none}
+.buscador .lupa{position:absolute;left:14px;top:50%;transform:translateY(-50%);opacity:.55;font-size:1rem;pointer-events:none;color:var(--campo-txt)}
+.buscador .ir{position:absolute;right:6px;top:6px;bottom:6px;width:40px;border-radius:12px;background:linear-gradient(135deg,var(--acento),var(--acento2));color:#fff;font-weight:800;font-size:1.05rem}
+.sugerencias{position:absolute;left:0;right:0;top:calc(100% + 6px);background:var(--card);color:var(--txt);border:1px solid var(--borde);border-radius:14px;z-index:20;overflow:hidden;box-shadow:0 12px 30px rgba(0,0,0,.2)}
+.sug{display:block;width:100%;text-align:left;border-bottom:1px solid var(--borde);padding:12px 14px;font-size:.95rem}
+.sug:last-child{border-bottom:none}
+.sug::before{content:"🔍 ";opacity:.5}
+/* ---------- Contenido ---------- */
+main{max-width:960px;margin:0 auto;padding:6px 16px calc(92px + env(safe-area-inset-bottom))}
+.angosto{max-width:680px;margin:0 auto}
+.titulo-seccion{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:16px 0 8px}
+.titulo-seccion h2{font-size:1.4rem;margin:0;font-weight:800;letter-spacing:-.02em}
+h2.sub{font-size:.78rem;text-transform:uppercase;letter-spacing:.07em;color:var(--sub);margin:20px 0 8px;font-weight:700}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:12px;padding:9px 14px;font-weight:700;font-size:.9rem;background:linear-gradient(135deg,var(--acento),var(--acento2));color:#fff;text-decoration:none}
+.btn.sec{background:var(--card);color:var(--acento);border:1px solid var(--borde);box-shadow:var(--sombra)}
+.btn.chico{padding:6px 11px;font-size:.82rem}
+.btn[disabled]{opacity:.5}
+.link-btn{color:var(--acento);font-weight:700;font-size:inherit}
+.vacio,.cargando{color:var(--sub);text-align:center;padding:30px 12px}
+.vacio .ico{font-size:2.6rem;display:block;margin-bottom:8px}
+.error{color:var(--err)}
+.pie{color:var(--sub);font-size:.75rem;margin:26px auto 0;max-width:680px}
+.nota-chica{font-size:.8rem;color:var(--sub);margin-top:10px}
+.nota-chica a{color:var(--acento)}
+/* Etiquetas */
+.etq{display:inline-block;font-size:.66rem;font-weight:800;padding:2px 6px;border-radius:6px;background:var(--chip);color:var(--txt);white-space:nowrap;letter-spacing:.01em}
+.etq.gp{background:#107c10;color:#fff}
+.etq.min{background:#fbbf24;color:#1c1917}
+.etq.nueva{background:var(--acento);color:#fff}
+.etq.mejor{background:var(--ok);color:#fff}
+.vence{color:var(--warn);font-weight:700}
+.logo-t{flex:none;display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;color:#fff;font-weight:900;font-size:.8rem}
+.st-steam{background:linear-gradient(135deg,#1b2838,#2a475e)}.st-xbox{background:#107c10}.st-nintendo{background:#e60012}
+/* Esqueletos de carga */
+.esq{background:linear-gradient(90deg,var(--chip) 25%,var(--borde) 50%,var(--chip) 75%);background-size:200% 100%;animation:brillo 1.3s linear infinite;border-radius:12px}
+@keyframes brillo{from{background-position:200% 0}to{background-position:-200% 0}}
+.esq-hero{aspect-ratio:16/9;border-radius:20px;margin:10px 0 14px}
+.esq-fila{height:62px;margin:8px 0;border-radius:16px}
+.esq-tile{aspect-ratio:3/4;border-radius:16px}
+/* ---------- Ofertas ---------- */
+.barra-filtros{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.pill{position:relative;display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--borde);background:var(--card);border-radius:99px;padding:7px 26px 7px 12px;font-size:.84rem;color:var(--txt);box-shadow:var(--sombra)}
+.pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill::after{content:"▾";position:absolute;right:10px;color:var(--sub);font-size:.72rem}
+.pill.activa{border-color:var(--acento);color:var(--acento);font-weight:700}
+.pill select{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px;cursor:pointer}
+.resumen-filtros{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.8rem;color:var(--sub);margin:2px 0 10px}
+.modo{display:inline-flex;background:var(--chip);border-radius:10px;padding:3px;flex:none}
+.modo button{padding:4px 9px;border-radius:8px;font-size:.85rem;color:var(--sub)}
+.modo button.activa{background:var(--card);color:var(--txt);box-shadow:var(--sombra)}
+.grilla-ofertas{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+@media (min-width:720px){.grilla-ofertas{grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px}}
+.grupo-titulo{grid-column:1/-1;font-size:.76rem;font-weight:800;text-transform:uppercase;letter-spacing:.07em;color:var(--sub);margin:10px 0 -4px}
+.tile{background:var(--card);border-radius:16px;overflow:hidden;box-shadow:var(--sombra);cursor:pointer;display:flex;flex-direction:column;min-width:0;transition:transform .12s}
+.tile:active{transform:scale(.97)}
+.media{position:relative;aspect-ratio:16/11;overflow:hidden;background:linear-gradient(135deg,#ddd6fe,#c7d2fe)}
+@media (prefers-color-scheme: dark){.media{background:linear-gradient(135deg,#2e1065,#1e1b4b)}}
+.media .fondo{position:absolute;inset:-12%;width:124%;height:124%;max-width:none;object-fit:cover;filter:blur(16px) saturate(1.4);opacity:.75}
+.media .frente{position:relative;display:block;width:100%;height:100%;object-fit:contain}
+.badge-pct{position:absolute;left:8px;bottom:8px;background:var(--ok);color:#fff;font-weight:900;font-size:.82rem;padding:3px 7px;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.media .logo-t{position:absolute;right:8px;top:8px;width:24px;height:24px;border-radius:7px;font-size:.7rem;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.media .etqs-top{position:absolute;left:8px;top:8px;display:flex;flex-wrap:wrap;gap:4px;right:40px}
+.cuerpo{padding:9px 10px 11px;display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+.cuerpo .nom{font-weight:700;font-size:.86rem;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cuerpo .precio{margin-top:auto;font-weight:900;color:var(--ok);font-size:1.02rem;line-height:1.15}
+.cuerpo .precio s{display:block;color:var(--sub);font-weight:500;font-size:.72rem}
+.cuerpo .meta{font-size:.72rem;color:var(--sub)}
+/* Lista de ofertas */
+.lista-ofertas{background:var(--card);border-radius:18px;overflow:hidden;box-shadow:var(--sombra)}
+.oferta{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--borde);cursor:pointer}
+.oferta:last-child{border-bottom:none}
+.oferta .info{flex:1;min-width:0}
+.oferta .nom{font-weight:700;font-size:.92rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oferta .meta{font-size:.76rem;color:var(--sub)}
+.oferta .p{text-align:right;white-space:nowrap;font-weight:800;color:var(--ok)}
+.oferta .p small{display:block;font-weight:500;font-size:.72rem;color:var(--sub);text-decoration:line-through}
+.lista-ofertas .grupo-titulo{margin:0;padding:10px 14px 6px;background:var(--chip)}
+.logo-t.chico{width:16px;height:16px;border-radius:5px;font-size:.55rem;vertical-align:-3px}
+.mini-wrap{position:relative;flex:none;display:flex;width:52px;height:52px;border-radius:12px;background:var(--chip)}
+.mini{flex:none;width:52px;height:52px;object-fit:cover;border-radius:12px;background:var(--chip)}
+.mini-wrap .pct{position:absolute;left:-5px;bottom:-5px;background:var(--ok);color:#fff;font-size:.66rem;font-weight:900;padding:2px 5px;border-radius:7px}
+.mas{display:flex;justify-content:center;margin:16px 0 4px}
+/* ---------- Resultados de búsqueda ---------- */
+.volver{color:var(--acento);padding:10px 0 2px;font-weight:700;font-size:.95rem}
+.corregido{font-size:.88rem;color:var(--sub);margin:4px 0}
+.buscando{display:flex;align-items:center;gap:8px;font-size:.82rem;color:var(--sub);background:var(--card);border-radius:12px;padding:8px 12px;margin:8px 0;box-shadow:var(--sombra)}
+.girador{width:14px;height:14px;border-radius:50%;border:2px solid var(--borde);border-top-color:var(--acento);animation:gira .8s linear infinite;flex:none}
+@keyframes gira{to{transform:rotate(360deg)}}
+.hero{position:relative;border-radius:22px;overflow:hidden;margin:10px 0 12px;background:#222;box-shadow:var(--sombra)}
+.hero img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+.hero .sombra{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 40%,rgba(0,0,0,.78) 100%)}
+.hero .info{position:absolute;left:14px;right:14px;bottom:12px;color:#fff}
+.hero h3{margin:0;font-size:1.45rem;line-height:1.15;font-weight:800;text-shadow:0 2px 8px rgba(0,0,0,.4)}
+.hero .etqs{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.titulo-juego{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin:8px 0}
+.titulo-juego h3{font-size:1.45rem;line-height:1.15;margin:0;font-weight:800}
+.acciones-juego{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 4px}
+.lista{background:var(--card);border-radius:18px;overflow:hidden;box-shadow:var(--sombra)}
+.fila{border-bottom:1px solid var(--borde)}
+.fila:last-child{border-bottom:none}
+.fila>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px}
+.fila .quien{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fila .tienda{font-weight:700}
+.fila .nota{font-size:.76rem;color:var(--sub)}
+.fila .etqs{display:flex;gap:4px;flex-wrap:wrap}
+.fila .precio{font-weight:900;font-size:1.12rem;white-space:nowrap;text-align:right}
+.fila .precio.rebajado{color:var(--ok)}
+.fila .precio small{display:block;font-size:.72rem;font-weight:600;color:var(--sub)}
+.fila .precio small s{margin-right:4px}
+.fila .precio small b{color:var(--ok)}
+.fila>summary::after{content:"›";color:var(--sub);font-size:1.3rem;transition:transform .15s}
+.fila[open]>summary::after{transform:rotate(90deg)}
+.fila.mejor{background:linear-gradient(90deg,var(--okbg),transparent 70%)}
+.det{padding:0 14px 14px 56px;font-size:.86rem;color:var(--sub)}
+.det p{margin:6px 0}
+.det .link{color:var(--acento);font-weight:700}
+.det ul{margin:6px 0 0;padding-left:18px}
+.det li{margin:3px 0}
+.det .warn{color:var(--warn)}
+.rebajado{color:var(--ok);font-weight:700}
+.tachado{text-decoration:line-through}
+.extras{margin-top:12px;font-size:.9rem}
+.extras>summary{color:var(--acento);padding:6px 0;font-weight:700}
+.extras ul{list-style:none;padding:0;margin:4px 0 0;background:var(--card);border-radius:14px;box-shadow:var(--sombra)}
+.extras li{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;border-bottom:1px solid var(--borde)}
+.extras li:last-child{border-bottom:none}
+.extras li span:last-child{white-space:nowrap;font-weight:700}
+.extras .t{display:block;font-size:.74rem;color:var(--sub)}
+.jcard{background:var(--card);border-radius:18px;margin:10px 0;overflow:hidden;box-shadow:var(--sombra)}
+.jcard>summary{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px 10px 10px}
 .jcard>summary::after{content:"›";color:var(--sub);font-size:1.3rem;transition:transform .15s}
 .jcard[open]>summary::after{transform:rotate(90deg)}
 .jcard[open]>summary{border-bottom:1px solid var(--borde)}
 .jtit{flex:1;min-width:0;font-weight:700}
-.jprecio{font-weight:700;white-space:nowrap;text-align:right}
-.jprecio small{display:block;font-size:.72rem;font-weight:600;color:var(--sub)}
-.jbody{padding:10px 12px 12px}
-.jbody .lista{border-radius:12px}
-.jacciones{display:flex;justify-content:flex-end;margin-bottom:8px}
-.corregido{font-size:.88rem;color:var(--sub);margin:2px 0 6px}
-.portada{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:16px;margin:6px 0 10px;background:var(--borde)}
-.portada.chica{border-radius:12px;margin-top:0;aspect-ratio:21/8}
-.mini{flex:none;width:48px;height:48px;object-fit:cover;border-radius:10px;background:var(--borde)}
-.mini-wrap{position:relative;flex:none;display:flex}
-.mini-wrap .mini{width:56px;height:56px}
-.mini-wrap .pct{position:absolute;left:-6px;bottom:-6px;min-width:0;font-size:.7rem;padding:2px 5px;border-radius:7px}
-.mini-wrap .mini[style*="none"] + .pct{position:static}
-.volver{background:none;color:var(--acento);border:none;padding:6px 0;margin-top:14px;font-weight:600;font-size:.95rem}
-.juego{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-top:6px}
-.juego h3{font-size:1.5rem;line-height:1.2;margin:0}
-.guardar{flex:none}
-.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;font-size:.85rem;align-items:center;color:var(--sub)}
-.chip{background:var(--card);border:1px solid var(--borde);border-radius:99px;padding:5px 11px;color:var(--txt);cursor:pointer;font-size:.85rem}
-.lista{background:var(--card);border:1px solid var(--borde);border-radius:16px;overflow:hidden}
-.fila{border-bottom:1px solid var(--borde)}
-.fila:last-child{border-bottom:none}
-.fila>summary{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:13px 14px}
-.fila>summary>span:first-child{flex:1;min-width:0}
-.fila .tienda{font-weight:600}
-.fila .nota{display:block;font-size:.78rem;color:var(--sub);font-weight:400}
-.fila .precio{font-weight:700;font-size:1.15rem;white-space:nowrap;text-align:right}
-.fila .precio small{display:block;font-size:.72rem;font-weight:600;color:var(--ok)}
-.fila .precio small.antes{color:var(--sub);font-weight:500}
-.fila .precio small.antes s{margin-right:4px}
-.fila .precio small.antes b{color:var(--ok)}
-.fila .precio small.antes{white-space:nowrap}
-.etq-mejor{display:table;font-size:.7rem;font-weight:700;color:var(--ok);border:1px solid var(--ok);border-radius:99px;padding:0 7px;margin-top:4px}
-.fila .precio.rebajado{color:var(--ok)}
+.jprecio{font-weight:900;white-space:nowrap;text-align:right}
 .jprecio.rebajado{color:var(--ok)}
-.detalle li .rebajado, li .rebajado{color:var(--ok);font-weight:600}
-.jprecio small b{color:var(--ok);font-weight:700}
-.fila>summary::after{content:"›";color:var(--sub);font-size:1.3rem;transition:transform .15s}
-.fila[open]>summary::after{transform:rotate(90deg)}
-.det{padding:0 14px 14px;font-size:.88rem;color:var(--sub)}
-.det p{margin:6px 0}
-.det .link{color:var(--acento);font-weight:600}
-.det ul{margin:6px 0 0;padding-left:18px}
-.det li{margin:3px 0}
-.det .warn{color:var(--warn)}
-.tachado{text-decoration:line-through}
-.falta{font-size:.85rem;color:var(--sub);margin-top:10px}
-.falta a{color:var(--acento)}
-.extras{margin-top:12px;font-size:.9rem}
-.extras>summary{color:var(--acento);padding:6px 0}
-.extras ul{list-style:none;padding:0;margin:4px 0 0;background:var(--card);border:1px solid var(--borde);border-radius:12px}
-.extras li{display:flex;justify-content:space-between;gap:10px;padding:8px 12px;border-bottom:1px solid var(--borde)}
-.extras li:last-child{border-bottom:none}
-.extras li span:last-child{white-space:nowrap;font-weight:600}
-.extras .t{display:block;font-size:.75rem;color:var(--sub)}
-/* Mis juegos */
-.bib{background:var(--card);border:1px solid var(--borde);border-radius:16px;overflow:hidden}
-.bib-item{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--borde)}
+.jprecio small{display:block;font-size:.72rem;font-weight:600;color:var(--sub)}
+.jprecio small b{color:var(--ok)}
+.jbody{padding:10px 12px 14px}
+.portada-chica{display:block;width:100%;aspect-ratio:21/8;object-fit:cover;border-radius:14px;margin-bottom:10px;background:var(--chip)}
+/* ---------- Mis juegos ---------- */
+.bib{background:var(--card);border-radius:18px;overflow:hidden;box-shadow:var(--sombra)}
+.bib-item{display:flex;align-items:center;gap:12px;padding:11px 12px 11px 14px;border-bottom:1px solid var(--borde)}
 .bib-item:last-child{border-bottom:none}
 .bib-item .info{flex:1;min-width:0;cursor:pointer}
-.bib-item .nom{font-weight:600}
-.bib-item .sub{font-size:.8rem;color:var(--sub)}
-.bib-item .p{font-weight:700;white-space:nowrap;text-align:right}
-.bib-item .p small{display:block;font-size:.72rem;font-weight:600}
+.bib-item .nom{font-weight:700}
+.bib-item .meta{font-size:.78rem;color:var(--sub)}
+.bib-item .p{font-weight:800;white-space:nowrap;text-align:right}
+.bib-item .p small{display:block;font-size:.72rem;font-weight:700}
 .baja{color:var(--ok)}.sube{color:var(--err)}
-.x{background:none;border:none;color:var(--sub);font-size:1.1rem;padding:4px 6px}
-.acciones{display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px}
-.alerta{background:var(--okbg);border:1px solid var(--ok);border-radius:16px;padding:12px 14px;margin-top:16px}
+.enoferta{color:var(--ok);font-weight:700}
+.x{color:var(--sub);font-size:1rem;padding:6px}
+.acciones{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px}
+.alerta{background:linear-gradient(135deg,#059669,#0d9488);color:#fff;border-radius:18px;padding:12px 14px;margin-top:14px;box-shadow:0 6px 18px rgba(5,150,105,.25)}
 .alerta>b{display:block;margin-bottom:4px}
-.alerta-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--borde);cursor:pointer}
+.alerta-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid rgba(255,255,255,.2);cursor:pointer}
 .alerta-item:first-of-type{border-top:none}
-.alerta-item .t{display:block;font-size:.8rem;color:var(--ok);font-weight:600}
-.alerta-item .p{font-weight:700;white-space:nowrap}
-.nuevo{background:var(--ok);color:#fff;border-radius:6px;padding:1px 5px;font-size:.68rem;font-weight:700;vertical-align:middle}
-.enoferta{color:var(--ok);font-weight:600}
-.tabs{display:flex;gap:4px;margin-top:16px;background:var(--card);border:1px solid var(--borde);border-radius:14px;padding:4px}
-.tab{flex:1;background:none;color:var(--sub);border:none;border-radius:10px;padding:9px 6px;font-weight:600;font-size:.92rem}
-.tab.activa{background:var(--acento);color:#fff}
-.filtros{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 8px}
-.filtros.desliza{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px;margin-right:-16px;padding-right:16px}
-.filtros.desliza .chip{flex:none}
-.chip.activa{background:var(--acento);border-color:var(--acento);color:#fff}
-.ordenes{display:flex;gap:4px;overflow-x:auto;margin:14px -16px 2px 0;padding:0 16px 2px 0;scrollbar-width:none}
-.ordenes::-webkit-scrollbar{display:none}
-.orden{flex:none;background:none;color:var(--sub);border:none;border-radius:99px;padding:7px 12px;font-size:.88rem;font-weight:600}
-.orden.activa{background:var(--acento);color:#fff}
-.grupo{padding:10px 14px 6px;font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--sub);background:var(--bg);border-bottom:1px solid var(--borde)}
-.barra-filtros{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:12px -16px 4px 0;padding:0 16px 4px 0;scrollbar-width:none}
-.barra-filtros::-webkit-scrollbar{display:none}
-.pill{position:relative;flex:none;display:inline-flex;align-items:center;border:1px solid var(--borde);background:var(--card);border-radius:99px;padding:7px 26px 7px 12px;font-size:.86rem;white-space:nowrap;color:var(--txt)}
-.pill::after{content:"▾";position:absolute;right:10px;color:var(--sub);font-size:.75rem}
-.pill.activa{border-color:var(--acento);color:var(--acento);font-weight:600}
-.pill select{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px;cursor:pointer}
-.resumen-filtros{font-size:.8rem;color:var(--sub);margin:4px 0 8px}
-.link-btn{background:none;border:none;color:var(--acento);padding:0;font-size:inherit;font-weight:600}
-.ofertas{background:var(--card);border:1px solid var(--borde);border-radius:16px;overflow:hidden}
-.oferta{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--borde);cursor:pointer}
-.oferta:last-child{border-bottom:none}
-.oferta .pct{flex:none;background:var(--ok);color:#fff;font-weight:700;font-size:.82rem;border-radius:8px;padding:4px 6px;min-width:48px;text-align:center}
-.oferta .info{flex:1;min-width:0}
-.oferta .nom{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.oferta .sub{font-size:.78rem;color:var(--sub)}
-.vence-ev{font-size:.82rem;color:var(--warn);font-weight:600;margin:-2px 0 6px}
-.oferta .vence{font-size:.75rem;color:var(--warn);font-weight:600}
-.oferta .p{text-align:right;white-space:nowrap;font-weight:700}
-.oferta .p small{display:block;font-weight:400;font-size:.75rem;color:var(--sub);text-decoration:line-through}
-.avisos{background:var(--card);border:1px solid var(--borde);border-radius:16px;padding:12px 14px;margin-top:16px}
-.boton-link{display:inline-block;text-decoration:none;padding:8px 12px;border-radius:12px}
+.alerta-item .t{display:block;font-size:.8rem;opacity:.9;font-weight:600}
+.alerta-item .p{font-weight:900;white-space:nowrap}
+.alerta .mini{width:44px;height:44px}
+.alerta .etq.nueva{background:#fff;color:#047857}
+.avisos{background:var(--card);border-radius:18px;padding:14px;margin-top:16px;box-shadow:var(--sombra)}
 .avisos .sub{font-size:.85rem;color:var(--sub);margin-top:4px}
-.vacio,.cargando{color:var(--sub);text-align:center;padding:28px 10px}
-.error{color:var(--err)}
-.pie{color:var(--sub);font-size:.76rem;margin-top:24px}
+/* ---------- Ajustes ---------- */
+.tarjeta{background:var(--card);border-radius:18px;padding:14px;box-shadow:var(--sombra);margin-bottom:12px}
+.campos{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.campos label{display:flex;flex-direction:column;gap:5px;font-size:.78rem;font-weight:700;color:var(--sub)}
+.campos label.ancho{grid-column:1/-1}
+.campos select{width:100%;padding:11px;border-radius:12px;border:1px solid var(--borde);background:var(--bg);font-size:16px}
+@media (max-width:380px){.campos{grid-template-columns:1fr}}
+.cot{font-size:.82rem;color:var(--sub);margin-top:10px}
+.tarjeta p{margin:6px 0;font-size:.86rem;color:var(--sub)}
+/* ---------- Barra de abajo ---------- */
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--barra);-webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6);border-top:1px solid var(--borde);padding:6px 10px calc(6px + env(safe-area-inset-bottom))}
+.tabbar-in{max-width:520px;margin:0 auto;display:flex;justify-content:space-around}
+.tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:.68rem;font-weight:700;padding:5px 4px;border-radius:14px;color:var(--sub);position:relative}
+.tabbar .ico{font-size:1.4rem;line-height:1;filter:grayscale(1);opacity:.7;transition:transform .15s}
+.tabbar button.activa{color:var(--acento)}
+.tabbar button.activa .ico{filter:none;opacity:1;transform:translateY(-1px) scale(1.08)}
+.tabbar .badge{position:absolute;top:1px;left:calc(50% + 6px);background:var(--err);color:#fff;font-size:.62rem;font-weight:900;min-width:17px;height:17px;border-radius:99px;display:grid;place-items:center;padding:0 4px}
 </style>
 </head>
 <body>
-<main>
-<header class="cabecera"><h1>🎮 Precios de Juegos</h1><button type="button" class="btn-ajustes" id="btnAjustes" aria-label="Ajustes">⚙️</button></header>
-<form id="f">
-  <div class="campo">
+<header class="top"><div class="top-in">
+  <div class="fila1"><h1 id="logo">🎮 Precios de Juegos</h1><span class="cot-chip" id="cotChip" hidden></span></div>
+  <form id="f" class="buscador" autocomplete="off">
+    <span class="lupa">🔍</span>
     <input id="q" type="search" placeholder="¿Qué juego buscás?" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" required>
+    <button type="submit" class="ir" aria-label="Buscar">→</button>
     <div id="sug" class="sugerencias" hidden></div>
+  </form>
+</div></header>
+<main>
+<section id="ajustes" class="angosto" hidden>
+  <div class="titulo-seccion"><h2>⚙️ Ajustes</h2></div>
+  <div class="tarjeta">
+    <div class="campos">
+      <label class="ancho">Impuestos
+        <select id="imp">
+          <option value="23">IVA 21% + IIBB 2% (CABA / Bs. As.)</option>
+          <option value="24">IVA 21% + IIBB 3%</option>
+          <option value="26">IVA 21% + IIBB 5%</option>
+          <option value="21">Solo IVA 21%</option>
+          <option value="0">Sin impuestos</option>
+        </select>
+      </label>
+      <label>Cómo pagás los dólares
+        <select id="tipoDolar"></select>
+      </label>
+      <label>País
+        <select id="pais"></select>
+      </label>
+    </div>
+    <div class="cot" id="cot"></div>
   </div>
-  <button type="submit">Buscar</button>
-</form>
-<details class="ajustes" id="ajustes">
-  <summary id="resumenAjustes">Ajustes</summary>
-  <div class="grilla">
-    <label class="ancho">Impuestos
-      <select id="imp">
-        <option value="23">IVA 21% + IIBB 2% (CABA / Bs. As.)</option>
-        <option value="24">IVA 21% + IIBB 3%</option>
-        <option value="26">IVA 21% + IIBB 5%</option>
-        <option value="21">Solo IVA 21%</option>
-        <option value="0">Sin impuestos</option>
-      </select>
-    </label>
-    <label>Cómo pagás los dólares
-      <select id="tipoDolar"></select>
-    </label>
-    <label>País
-      <select id="pais"></select>
-    </label>
+  <div class="tarjeta">
+    <b>Qué significa cada etiqueta</b>
+    <p><span class="etq mejor">Más barato</span> la tienda más conveniente para ese juego.</p>
+    <p><span class="etq min">🏆 Mínimo histórico</span> el precio más bajo que vimos (se cuenta desde diciembre de 2026).</p>
+    <p><span class="etq gp">Game Pass</span> incluido en la suscripción de Xbox: capaz no hace falta comprarlo.</p>
+    <p><span class="etq nueva">NUEVA</span> oferta que apareció en las últimas 24 horas.</p>
   </div>
-  <div class="cot" id="cot"></div>
-</details>
+</section>
 <div id="res"></div>
 <div class="pie" id="pie"></div>
 </main>
+<nav class="tabbar"><div class="tabbar-in" id="tabbar">
+  <button data-tab="ofertas"><span class="ico">🔥</span>Ofertas</button>
+  <button data-tab="mis"><span class="ico">⭐</span>Mis juegos</button>
+  <button data-tab="ajustes"><span class="ico">⚙️</span>Ajustes</button>
+</div></nav>
 <script>
 const PAISES = __PAISES__;
 const $ = s => document.querySelector(s);
 const leer = (k, d) => { try { return localStorage.getItem(k) ?? d } catch { return d } };
 const guardar = (k, v) => { try { localStorage.setItem(k, v) } catch {} };
-let ultimo = null, dolar = null, juegoSel = null;
+let ultimo = null, dolar = null;
 
 for (const [c, p] of Object.entries(PAISES)) $("#pais").add(new Option(p.nombre, c));
 $("#pais").value = leer("pais", "AR");
@@ -1700,9 +1813,12 @@ function fmt(valor, moneda) {
   try { return new Intl.NumberFormat("es-AR", {style: "currency", currency: moneda || "USD", maximumFractionDigits: moneda === "ARS" && valor >= 1000 ? 0 : 2}).format(valor) }
   catch { return (moneda || "") + " " + valor.toFixed(2) }
 }
-// Imagen que se oculta sola si no carga (algunas tiendas no tienen portada para todo).
-const img = (src, cls) => src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : "";
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])) }
+// Imagen que se oculta sola si no carga (algunas tiendas no tienen portada para todo).
+const img = (src, cls) => src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : "";
+const claseTienda = t => /^steam/i.test(t) ? "steam" : /^xbox/i.test(t) ? "xbox" : "nintendo";
+const logo = t => `<span class="logo-t st-${claseTienda(t)}" title="${esc(t)}">${{steam: "S", xbox: "X", nintendo: "N"}[claseTienda(t)]}</span>`;
+const mesCorto = iso => { try { return new Date(iso + "T12:00:00").toLocaleDateString("es-AR", {month: "short", year: "numeric"}) } catch { return "" } };
 
 /* ---------- Dólar y ajustes ---------- */
 async function cargarDolar() {
@@ -1722,17 +1838,14 @@ function actualizarAjustes() {
   const ar = esAR();
   $("#imp").closest("label").style.display = ar ? "" : "none";
   $("#tipoDolar").closest("label").style.display = ar ? "" : "none";
-  const imp = $("#imp").selectedOptions[0].textContent.replace(" (CABA / Bs. As.)", "");
-  $("#resumenAjustes").textContent = ar
-    ? `⚙️ ${PAISES.AR.nombre} · ${$("#imp").value === "0" ? "sin impuestos" : imp} · ${$("#tipoDolar").selectedOptions[0]?.textContent || "dólar oficial"}`
-    : `⚙️ ${PAISES[$("#pais").value].nombre} · precios sin impuestos locales`;
   const d = dolar && dolar[$("#tipoDolar").value];
-  if (!ar) $("#cot").textContent = "";
+  $("#cotChip").hidden = !(ar && d);
+  if (ar && d) $("#cotChip").textContent = `US$ 1 = ${fmt(d.venta, "ARS")}`;
+  if (!ar) $("#cot").textContent = "Precios en la moneda de cada tienda, sin impuestos locales.";
   else if (!dolar) $("#cot").textContent = "No se pudo obtener la cotización del dólar.";
   else if (d) {
     const f = d.actualizado ? new Date(d.actualizado).toLocaleString("es-AR", {dateStyle: "short", timeStyle: "short"}) : "";
-    $("#cot").textContent = `1 US$ = ${fmt(d.venta, "ARS")} (dólar ${d.nombre}${f ? ", " + f : ""})` +
-      "";
+    $("#cot").textContent = `1 US$ = ${fmt(d.venta, "ARS")} (dólar ${d.nombre}${f ? ", " + f : ""})`;
   }
   $("#pie").textContent = ar
     ? "Precios finales con tarjeta argentina: precio de la tienda + IVA 21% + Ingresos Brutos (los juegos no pagan la percepción de Ganancias desde abril de 2025). Confirmá siempre en la tienda antes de comprar."
@@ -1760,6 +1873,8 @@ function calcular(it) {
   }
   return r;
 }
+// "Estuvo a $X (mar. 2026)" con los mismos impuestos que el precio actual
+const precioMinimo = it => it.minimo ? fmt(calcular({precio: it.minimo.precio, moneda: it.moneda}).valor, calcular({precio: it.minimo.precio, moneda: it.moneda}).moneda) : "";
 
 // El resultado de una tienda que corresponde al juego elegido (el juego base,
 // no una edición ni un DLC), más las otras ediciones del mismo juego.
@@ -1778,6 +1893,7 @@ function elegir(t, clave) {
 function opciones(datos, clave) {
   const filas = [], faltan = [];
   for (const t of datos.tiendas) {
+    if (t.cargando) continue;
     const e = t.ok ? elegir(t, clave) : null;
     if (!e) { faltan.push(t); continue; }
     const c = calcular(e.it);
@@ -1791,6 +1907,7 @@ function opciones(datos, clave) {
   if (monedas.size <= 1) filas.sort((a, b) => (a.c.valor <= 0) - (b.c.valor <= 0) || a.c.valor - b.c.valor);
   return {filas, faltan, comparables: monedas.size <= 1};
 }
+const enGamePass = (datos, clave) => datos.tiendas.some(t => t.resultados.some(r => r.clave === clave && r.gamepass));
 
 /* ---------- Mis juegos (se guarda en este celular) ---------- */
 function biblioteca() { try { return JSON.parse(leer("biblioteca", "[]")) } catch { return [] } }
@@ -1834,8 +1951,10 @@ function alternarGuardado(clave) {
   guardarBiblioteca(b); pintar(); sincronizarAvisos();
 }
 
-let vista = leer("vista", "mis"), ofertas = null, filtroPct = Number(leer("pctMin", "") || 10), filtroTienda = leer("filtroTienda", "") || "todas", mostrarOfertas = 40;
+let vista = leer("vista", "ofertas"), ofertas = null, filtroPct = Number(leer("pctMin", "") || 10), filtroTienda = leer("filtroTienda", "") || "todas", mostrarOfertas = 40;
 let ordenOfertas = leer("ordenOfertas", "") || "recientes", filtroGenero = leer("filtroGenero", "") || "todos", filtroEvento = leer("filtroEvento", "") || "todos";
+let modoOfertas = leer("modoOfertas", "") || "grilla";
+if (!["ofertas", "mis", "ajustes"].includes(vista)) vista = "ofertas";
 
 // "Termina el 25/11" si la oferta vence en los próximos 15 días
 function terminaTexto(iso) {
@@ -1848,26 +1967,32 @@ function terminaTexto(iso) {
 }
 
 function pintarInicio() {
-  const tabs = `<div class="tabs"><button class="tab${vista === "mis" ? " activa" : ""}" data-vista="mis">⭐ Mis juegos${(n => n ? ` <span class="nuevo">🔥${n}</span>` : "")(biblioteca().filter(j => j.oferta).length)}</button>
-    <button class="tab${vista === "ofertas" ? " activa" : ""}" data-vista="ofertas">🔥 Mega descuentos</button></div>`;
-  return pintarAlertas() + tabs + (vista === "ofertas" ? pintarOfertas() : pintarBiblioteca());
+  if (vista === "ajustes") return "";
+  if (vista === "ofertas") return pintarAlertas() + `<div class="titulo-seccion"><h2>🔥 Ofertas</h2>${ofertas && ofertas.items ? `<div class="modo"><button data-modo="grilla" class="${modoOfertas === "grilla" ? "activa" : ""}" aria-label="Grilla">▦</button><button data-modo="lista" class="${modoOfertas === "lista" ? "activa" : ""}" aria-label="Lista">☰</button></div>` : ""}</div>` + pintarOfertas();
+  return `<div class="angosto">${pintarAlertas()}<div class="titulo-seccion"><h2>⭐ Mis juegos</h2></div>${pintarBiblioteca()}</div>`;
 }
 
 // Muestra al instante la última lista guardada en el celular y, mientras tanto,
 // le pide al servidor la actual. Si el servidor se acaba de despertar, la lista se
 // arma en segundo plano: se vuelve a preguntar cada 4 segundos, sin cortar.
+function expandir(d) {
+  const pref = d.prefijos || {};
+  for (const i of d.items || []) { const p = i.mini && pref[i.mini.slice(0, 2)]; if (p) i.mini = p + i.mini.slice(2) }
+  return d;
+}
 async function cargarOfertas() {
   const pais = $("#pais").value;
   let guardada = null;
-  try { guardada = JSON.parse(leer("ofertasGuardadas", "null")) } catch {}
-  ofertas = guardada && guardada.pais === pais && guardada.items ? {...guardada, vieja: true} : {cargando: true, pais};
+  try { guardada = JSON.parse(leer("ofertasGuardadas2", "null")) } catch {}
+  ofertas = guardada && guardada.pais === pais && guardada.items ? {...expandir(guardada), vieja: true} : {cargando: true, pais};
   pintar();
   for (let intento = 0; intento < 40; intento++) {
     try {
-      const r = await (await fetch(`/api/descuentos?pais=${pais}`)).json();
+      const texto = await (await fetch(`/api/descuentos?pais=${pais}`)).text();
+      const r = JSON.parse(texto);
       if (r.items) {
-        ofertas = r; pintar();
-        try { localStorage.setItem("ofertasGuardadas", JSON.stringify(r)) } catch {}
+        try { localStorage.removeItem("ofertasGuardadas"); localStorage.setItem("ofertasGuardadas2", texto) } catch {}
+        ofertas = expandir(r); pintar();
         return;
       }
     } catch {}
@@ -1877,12 +2002,19 @@ async function cargarOfertas() {
   if (!ofertas.items) { ofertas = {error: true, pais}; pintar() }
 }
 
+const icono = n => /black friday/i.test(n) ? "🖤" : /cyber/i.test(n) ? "💻" : /editor|publisher/i.test(n) ? "🏷️" : /franquicia|serie|franchise/i.test(n) ? "🎮" : "🎉";
+const corto = t => t.replace("Nintendo eShop", "eShop");
+
+function esqueletoOfertas() {
+  return `<div class="grilla-ofertas">${'<div class="esq esq-tile"></div>'.repeat(6)}</div>`;
+}
+
 function pintarOfertas() {
-  if (!ofertas || ofertas.pais !== $("#pais").value) { ofertas = {cargando: true, pais: $("#pais").value}; setTimeout(cargarOfertas); return '<div class="cargando">Buscando ofertas…</div>' }
-  if (ofertas.cargando) return `<div class="cargando">${ofertas.esperando ? "Preparando las ofertas… La app se acaba de despertar y puede tardar hasta un minuto." : "Buscando ofertas…"}</div>`;
+  if (!ofertas || ofertas.pais !== $("#pais").value) { ofertas = {cargando: true, pais: $("#pais").value}; setTimeout(cargarOfertas); return esqueletoOfertas() }
+  if (ofertas.cargando) return (ofertas.esperando ? '<div class="buscando"><span class="girador"></span>Preparando las ofertas… la app se acaba de despertar y puede tardar hasta un minuto.</div>' : "") + esqueletoOfertas();
   if (ofertas.error) return '<div class="vacio error">No se pudieron cargar las ofertas. Probá de nuevo en un rato.</div>';
   const tiendas = [...new Set(ofertas.items.map(i => i.tienda))];
-  if (filtroTienda !== "todas" && !tiendas.includes(filtroTienda)) filtroTienda = "todas";
+  if (filtroTienda !== "todas" && filtroTienda !== "propios" && !tiendas.includes(filtroTienda)) filtroTienda = "todas";
   const cuenta = {};
   for (const i of ofertas.items) for (const g of i.generos || []) cuenta[g] = (cuenta[g] || 0) + 1;
   const generos = Object.keys(cuenta).sort((a, b) => cuenta[b] - cuenta[a]);
@@ -1894,12 +2026,12 @@ function pintarOfertas() {
     && (filtroEvento === "todos" || (i.eventos || []).includes(filtroEvento)));
   if (ordenOfertas === "recientes") lista = [...lista].sort((a, b) => (b.desde || "") > (a.desde || "") ? 1 : (b.desde || "") < (a.desde || "") ? -1 : (a.pop ?? 1) - (b.pop ?? 1));
   if (ordenOfertas === "populares") lista = [...lista].sort((a, b) => (a.pop ?? 1) - (b.pop ?? 1) || b.descuento - a.descuento);
+  if (ordenOfertas === "descuento") lista = [...lista].sort((a, b) => b.descuento - a.descuento || (a.pop ?? 1) - (b.pop ?? 1));
   if (ordenOfertas === "termina") lista = [...lista].sort((a, b) => (a.termina || "9") < (b.termina || "9") ? -1 : (a.termina || "9") > (b.termina || "9") ? 1 : b.descuento - a.descuento);
   if (ordenOfertas === "barato") lista = [...lista].sort((a, b) => calcular(a).valor - calcular(b).valor);
+  if (ordenOfertas === "minimos") lista = lista.filter(i => i.es_minimo).sort((a, b) => (a.pop ?? 1) - (b.pop ?? 1));
 
-  const icono = n => /black friday/i.test(n) ? "🖤" : /cyber/i.test(n) ? "💻" : /editor|publisher/i.test(n) ? "🏷️" : /franquicia|serie|franchise/i.test(n) ? "🎮" : "🎉";
-  const corto = t => t.replace("Nintendo eShop", "eShop");
-  // Filtros minimalistas: una fila de "pastillas"; al tocar una se abre la lista de opciones del celular.
+  // Filtros minimalistas: "pastillas" que se acomodan en varias líneas (nunca hay que deslizar de costado).
   const pastilla = (filtro, actual, defecto, opciones) => {
     const sel = opciones.find(o => String(o[0]) === String(actual)) || opciones[0];
     return `<label class="pill${String(actual) !== String(defecto) ? " activa" : ""}"><span>${esc(sel[1])}</span>
@@ -1907,15 +2039,15 @@ function pintarOfertas() {
   };
   const evSel = eventos.find(e => e.nombre === filtroEvento);
   const hayFiltros = filtroPct != 10 || filtroTienda !== "todas" || filtroGenero !== "todos" || filtroEvento !== "todos";
-  const ordenes = [["recientes", "🆕 Recientes"], ["populares", "⭐ Más vendidos"], ["descuento", "🔥 Mayor descuento"], ["termina", "⏰ Terminan pronto"], ["barato", "💲 Más baratos"]];
-  let html = `<div class="ordenes">${ordenes.map(([v, t]) => `<button class="orden${v === ordenOfertas ? " activa" : ""}" data-orden="${v}">${t}</button>`).join("")}</div>
-  <div class="barra-filtros">
+  const ordenes = [["recientes", "🆕 Recientes"], ["populares", "⭐ Más vendidos"], ["descuento", "🔥 Mayor descuento"], ["termina", "⏰ Terminan pronto"], ["barato", "💲 Más baratos"], ["minimos", "🏆 Mínimos históricos"]];
+  let html = `<div class="barra-filtros">
+    ${pastilla("orden", ordenOfertas, "recientes", ordenes)}
     ${eventos.length ? pastilla("evento", filtroEvento, "todos", [["todos", "🎉 Eventos", "Todos los eventos"], ...eventos.map(e => [e.nombre, `${icono(e.nombre)} ${e.nombre}`, `${icono(e.nombre)} ${e.nombre} · ${e.tiendas.map(corto).join(", ")} (${e.n})`])]) : ""}
     ${pastilla("pct", filtroPct, 10, [[10, "Descuento", "Todos (Nintendo desde -10%, el resto desde -20%)"], ...[20, 30, 50, 70, 90].map(p => [p, `-${p}% o más`])])}
     ${pastilla("tienda", filtroTienda, "todas", [["todas", "Tiendas", "Todas las tiendas"], ...tiendas.map(t => [t, corto(t)]), ...(ofertas.items.some(i => i.de_nintendo) ? [["propios", "🍄 De Nintendo", "🍄 Juegos de Nintendo (Mario, Zelda, Pokémon…)"]] : [])])}
     ${pastilla("genero", filtroGenero, "todos", [["todos", "Géneros", "Todos los géneros"], ...generos.map(g => [g, g])])}
   </div>
-  <div class="resumen-filtros">${ofertas.vieja ? "Actualizando… · " : ""}${lista.length} ofertas${evSel && terminaTexto(evSel.termina) ? ` · <span class="vence">${esc(terminaTexto(evSel.termina))}</span>` : ""}${hayFiltros ? ` · <button class="link-btn" id="limpiarFiltros">Limpiar filtros</button>` : ""}</div>`;
+  <div class="resumen-filtros"><span>${ofertas.vieja ? "Actualizando… · " : ""}${lista.length} ofertas${evSel && terminaTexto(evSel.termina) ? ` · <span class="vence">${esc(terminaTexto(evSel.termina))}</span>` : ""}</span>${hayFiltros ? `<button class="link-btn" id="limpiarFiltros">Limpiar filtros</button>` : ""}</div>`;
 
   // En "Recientes", separar por Hoy / Ayer / Esta semana / Antes
   const grupoDe = i => {
@@ -1925,30 +2057,37 @@ function pintarOfertas() {
     return dias <= 0 ? "Hoy" : dias === 1 ? "Ayer" : dias < 7 ? "Esta semana" : "Antes";
   };
   let grupoActual = null;
-  html += lista.length ? `<div class="ofertas">${lista.slice(0, mostrarOfertas).map(i => {
-      let titulo = "";
-      if (ordenOfertas === "recientes") {
-        const g = grupoDe(i);
-        if (g !== grupoActual) { grupoActual = g; titulo = `<div class="grupo">${g}</div>` }
-      }
-      const c = calcular(i), vence = terminaTexto(i.termina);
-      const nueva = i.desde && Date.now() - new Date(i.desde) < 864e5;
-      const extra = [corto(i.tienda), ...(i.eventos || []).map(e => icono(e))].join(" · ");
-      return titulo + `<div class="oferta" data-buscar="${esc(i.titulo.replace(/\s*\(Switch 2\)$/, ""))}">
+  const items = lista.slice(0, mostrarOfertas).map(i => {
+    let titulo = "";
+    if (ordenOfertas === "recientes") {
+      const g = grupoDe(i);
+      if (g !== grupoActual) { grupoActual = g; titulo = `<div class="grupo-titulo">${g}</div>` }
+    }
+    const c = calcular(i), vence = terminaTexto(i.termina);
+    const nueva = i.desde && Date.now() - new Date(i.desde) < 864e5;
+    const etqs = [nueva ? '<span class="etq nueva">NUEVA</span>' : "", i.es_minimo ? '<span class="etq min">🏆 Mínimo</span>' : "", i.gamepass ? '<span class="etq gp">Game Pass</span>' : ""].join("");
+    const buscar = esc(i.titulo.replace(/\s*\(Switch 2\)$/, ""));
+    const meta = [vence ? `<span class="vence">${esc(vence)}</span>` : "", ...(i.eventos || []).map(e => icono(e) + " " + esc(e))].filter(Boolean).join(" · ");
+    if (modoOfertas === "lista") return titulo + `<div class="oferta" data-buscar="${buscar}">
         <span class="mini-wrap">${img(i.mini, "mini")}<span class="pct">-${i.descuento}%</span></span>
-        <span class="info"><div class="nom">${nueva ? '<span class="nuevo">NUEVA</span> ' : ""}${esc(i.titulo)}</div><div class="sub">${esc(extra)}${vence ? ` · <span class="vence">${esc(vence)}</span>` : ""}</div></span>
+        <span class="info"><div class="nom">${esc(i.titulo)}</div><div class="meta">${logo(i.tienda).replace("logo-t", "logo-t chico")} ${esc(corto(i.tienda))}${meta ? " · " + meta : ""} ${etqs}</div></span>
         <span class="p">${fmt(c.valor, c.moneda)}${c.original ? `<small>${fmt(c.original, c.moneda)}</small>` : ""}</span></div>`;
-    }).join("")}</div>
-    ${lista.length > mostrarOfertas ? `<div class="acciones"><span></span><button class="sec" id="masOfertas">Ver más (${lista.length - mostrarOfertas})</button></div>` : ""}`
-    : '<div class="vacio">No hay ofertas con estos filtros.</div>';
-  html += `<div class="falta">Tocá un juego para comparar su precio en todas las tiendas. Se actualiza cada una hora.${ofertas.errores?.length ? " (" + esc(ofertas.errores.join(", ")) + ")" : ""}</div>`;
+    return titulo + `<div class="tile" data-buscar="${buscar}">
+        <div class="media">${i.mini ? img(i.mini, "fondo") + img(i.mini, "frente") : ""}${logo(i.tienda)}<span class="badge-pct">-${i.descuento}%</span>${etqs ? `<span class="etqs-top">${etqs}</span>` : ""}</div>
+        <div class="cuerpo"><div class="nom">${esc(i.titulo)}</div>${meta ? `<div class="meta">${meta}</div>` : ""}
+          <div class="precio">${c.original ? `<s>${fmt(c.original, c.moneda)}</s>` : ""}${fmt(c.valor, c.moneda)}</div></div></div>`;
+  }).join("");
+  html += lista.length ? (modoOfertas === "lista" ? `<div class="lista-ofertas">${items}</div>` : `<div class="grilla-ofertas">${items}</div>`)
+    + (lista.length > mostrarOfertas ? `<div class="mas"><button class="btn sec" id="masOfertas">Ver más (${lista.length - mostrarOfertas})</button></div>` : "")
+    : `<div class="vacio"><span class="ico">🔎</span>${ordenOfertas === "minimos" ? "Todavía no hay mínimos históricos: se calculan con al menos un mes de precios guardados." : "No hay ofertas con estos filtros."}</div>`;
+  html += `<div class="nota-chica">Tocá un juego para comparar su precio en todas las tiendas. Se actualiza cada una hora.${ofertas.errores?.length ? " (" + esc(ofertas.errores.join(", ")) + ")" : ""}</div>`;
   return html;
 }
 
 function pintarBiblioteca() {
   const b = biblioteca();
-  if (!b.length) return `<div class="vacio">Buscá un juego para ver cuánto pagarías en Steam, Xbox y Nintendo.<br><br>Tocá ☆ en un juego para guardarlo en <b>Mis juegos</b> y seguir su precio.</div>`;
-  return `<div class="bib" style="margin-top:12px">${b.map((j, i) => {
+  if (!b.length) return `<div class="vacio"><span class="ico">⭐</span>Buscá un juego arriba y tocá <b>☆ Guardar</b> para seguir su precio.<br>Te avisa cuando entra en oferta.</div>${pintarAvisos()}`;
+  return `<div class="bib">${b.map((j, i) => {
     let cambio = "";
     if (j.anterior && j.mejor && j.anterior.moneda === j.mejor.moneda) {
       const dif = j.mejor.valor - j.anterior.valor;
@@ -1957,11 +2096,11 @@ function pintarBiblioteca() {
     const f = new Date(j.fecha).toLocaleDateString("es-AR", {day: "numeric", month: "short"});
     return `<div class="bib-item">${img(j.mini, "mini")}
       <div class="info" data-buscar="${esc(j.titulo)}" data-clave="${esc(j.clave)}" data-pais="${esc(j.pais)}"><div class="nom">${esc(j.titulo)}</div>
-        <div class="sub">${j.oferta ? `<span class="enoferta">🔥 -${j.oferta.pct}% en ${esc(j.oferta.tienda)}</span>` : j.mejor ? `Más barato en ${esc(j.mejor.tienda)}` : "Sin precio"} · ${f}${j.pais !== "AR" ? " · " + esc(PAISES[j.pais]?.nombre || j.pais) : ""}</div></div>
-      <div class="p">${j.mejor ? fmt(j.mejor.valor, j.mejor.moneda) : "—"}${cambio}</div>
+        <div class="meta">${j.oferta ? `<span class="enoferta">🔥 -${j.oferta.pct}% en ${esc(corto(j.oferta.tienda))}</span>` : j.mejor ? `Más barato en ${esc(corto(j.mejor.tienda))}` : "Sin precio"} · ${f}${j.pais !== "AR" ? " · " + esc(PAISES[j.pais]?.nombre || j.pais) : ""}</div></div>
+      <div class="p${j.oferta ? " baja" : ""}">${j.mejor ? fmt(j.mejor.valor, j.mejor.moneda) : "—"}${cambio}</div>
       <button class="x" data-borrar="${i}" aria-label="Quitar">✕</button></div>`;
   }).join("")}</div>
-  <div class="acciones"><span class="sub" style="font-size:.78rem;color:var(--sub)">${revisando ? esc(revisando) : "Se revisan solos al abrir la app. Se guarda en este celular."}</span><button class="sec" id="actualizarTodo"${revisando ? " disabled" : ""}>↻ Actualizar</button></div>
+  <div class="acciones"><span style="font-size:.78rem;color:var(--sub)">${revisando ? esc(revisando) : "Se revisan solos al abrir la app."}</span><button class="btn sec chico" id="actualizarTodo"${revisando ? " disabled" : ""}>↻ Actualizar</button></div>
   ${pintarAvisos()}`;
 }
 
@@ -1979,9 +2118,9 @@ function pintarAvisos() {
   else if (llave) cuerpo = `<div class="sub">✅ Activos: al momento cuando un juego de tu lista entra en oferta o arranca un evento, y a las 10, 16 y 22 con las ofertas nuevas.</div>
       <div class="acciones"><button class="link-btn" id="avisosPrueba">Mandar mensaje de prueba</button><button class="link-btn" id="avisosApagar">Desactivar</button></div>`;
   else if (avisosVinculo) cuerpo = `<div class="sub">1. Tocá el botón: se abre Telegram en el chat de tu bot.<br>2. Tocá <b>Iniciar</b> (o "Start").<br>3. Volvé acá: se conecta solo.</div>
-      <div class="acciones"><a class="sec boton-link" href="${esc(avisosVinculo.link)}" target="_blank" rel="noopener">Abrir Telegram</a><span class="sub">Esperando… (código ${esc(avisosVinculo.codigo)})</span></div>`;
+      <div class="acciones"><a class="btn sec chico" href="${esc(avisosVinculo.link)}" target="_blank" rel="noopener">Abrir Telegram</a><span class="sub">Esperando… (código ${esc(avisosVinculo.codigo)})</span></div>`;
   else cuerpo = `<div class="sub">Recibí en Telegram las ofertas de tus juegos y los eventos nuevos al momento, y las ofertas nuevas 3 veces por día.</div>
-      <div class="acciones"><span></span><button class="sec" id="avisosActivar">Activar</button></div>`;
+      <div class="acciones"><span></span><button class="btn chico" id="avisosActivar">Activar</button></div>`;
   return `<div class="avisos"><b>🔔 Avisos por Telegram</b>${cuerpo}${avisosMsg ? `<div class="sub" style="margin-top:6px">${esc(avisosMsg)}</div>` : ""}</div>`;
 }
 let avisosVinculo = null;
@@ -2037,7 +2176,7 @@ function pintarAlertas() {
   const enOferta = biblioteca().filter(j => j.oferta && j.pais === $("#pais").value);
   if (!enOferta.length) return "";
   return `<div class="alerta"><b>🔥 ${enOferta.length === 1 ? "Un juego de tu lista está" : enOferta.length + " juegos de tu lista están"} en oferta</b>${enOferta.map(j =>
-    `<div class="alerta-item" data-buscar="${esc(j.titulo)}" data-clave="${esc(j.clave)}" data-pais="${esc(j.pais)}">${img(j.mini, "mini")}<span style="flex:1">${esc(j.titulo)}${j.oferta.nueva ? ' <span class="nuevo">NUEVO</span>' : ""}<span class="t">-${j.oferta.pct}% en ${esc(j.oferta.tienda)}</span></span><span class="p">${fmt(j.oferta.valor, j.oferta.moneda)}</span></div>`).join("")}</div>`;
+    `<div class="alerta-item" data-buscar="${esc(j.titulo)}" data-clave="${esc(j.clave)}" data-pais="${esc(j.pais)}">${img(j.mini, "mini")}<span style="flex:1;min-width:0">${esc(j.titulo)}${j.oferta.nueva ? ' <span class="etq nueva">NUEVO</span>' : ""}<span class="t">-${j.oferta.pct}% en ${esc(corto(j.oferta.tienda))}</span></span><span class="p">${fmt(j.oferta.valor, j.oferta.moneda)}</span></div>`).join("")}</div>`;
 }
 
 // Cuando abrís un juego en oferta, deja de marcarse como "NUEVO".
@@ -2055,17 +2194,22 @@ function pintarDetalle(g) {
     const {it, c, otras} = f;
     const nota = it.titulo.toLowerCase() !== g.titulo.toLowerCase() ? it.titulo : "";
     const pct = c.original ? Math.round((1 - c.valor / c.original) * 100) : 0;
+    const etqs = [f === mejor ? '<span class="etq mejor">Más barato</span>' : "", it.es_minimo ? '<span class="etq min">🏆 Mínimo histórico</span>' : "", it.gamepass ? '<span class="etq gp">Game Pass</span>' : ""].join("");
     const det = [`<p><a class="link" href="${esc(it.url)}" target="_blank" rel="noopener">Ver en la tienda ↗</a></p>`];
     if (c.original) det.push(`<p>En oferta: antes <span class="tachado">${fmt(c.original, c.moneda)}</span></p>`);
+    if (it.minimo) det.push(`<p>📉 Estuvo a <b>${precioMinimo(it)}</b> en ${esc(mesCorto(it.minimo.fecha))}.</p>`);
+    if (it.gamepass) det.push(`<p>🎮 Incluido en Game Pass: si tenés la suscripción, lo jugás sin comprarlo.</p>`);
     if (c.partes.length) det.push(`<p>${c.partes.map(esc).join("<br>")}</p>`);
     if (otras.length) det.push(`<p>Otras ediciones en esta tienda:</p><ul>${otras.map(o => `<li><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.titulo)}</a>: ${o.precio_original ? `<span class="rebajado">${fmt(calcular(o).valor, calcular(o).moneda)} <b>-${Math.round((1 - o.precio / o.precio_original) * 100)}%</b></span>` : fmt(calcular(o).valor, calcular(o).moneda)}</li>`).join("")}</ul>`);
     if (f.t.aviso) det.push(`<p class="warn">${esc(f.t.aviso)}</p>`);
-    return `<details class="fila${f === mejor ? " mejor" : ""}"><summary>
-      <span><span class="tienda">${esc(f.nombre)}</span>${f === mejor ? '<span class="etq-mejor">Más barato</span>' : ""}${nota ? `<span class="nota">${esc(nota)}</span>` : ""}</span>
-      <span class="precio${pct ? " rebajado" : ""}">${fmt(c.valor, c.moneda)}${pct ? `<small class="antes"><s>${fmt(c.original, c.moneda)}</s> <b>-${pct}%</b></small>` : ""}</span>
+    return `<details class="fila${f === mejor ? " mejor" : ""}"><summary>${logo(f.nombre)}
+      <span class="quien"><span class="tienda">${esc(f.nombre)}</span>${nota ? `<span class="nota">${esc(nota)}</span>` : ""}${it.minimo && !pct ? `<span class="nota">📉 Estuvo a ${precioMinimo(it)}</span>` : ""}${etqs ? `<span class="etqs">${etqs}</span>` : ""}</span>
+      <span class="precio${pct ? " rebajado" : ""}">${fmt(c.valor, c.moneda)}${pct ? `<small><s>${fmt(c.original, c.moneda)}</s> <b>-${pct}%</b></small>` : ""}</span>
     </summary><div class="det">${det.join("")}</div></details>`;
   }).join("")}</div>` : "";
-  if (faltan.length) html += `<div class="falta">No está en: ${faltan.map(t => t.buscar_url
+  const esperando = ultimo.tiendas.filter(t => t.cargando);
+  if (esperando.length) html += `<div class="buscando"><span class="girador"></span>Buscando en ${esperando.map(t => esc(t.tienda)).join(" y ")}…</div>`;
+  if (faltan.length) html += `<div class="nota-chica">No está en: ${faltan.map(t => t.buscar_url
     ? `<a href="${esc(t.buscar_url)}" target="_blank" rel="noopener">${esc(t.tienda)}</a>` : esc(t.tienda)).join(", ")}${faltan.some(t => !t.ok) ? " (alguna tienda no respondió)" : ""}</div>`;
   const extras = [];
   for (const t of ultimo.tiendas) for (const r of t.resultados)
@@ -2075,23 +2219,31 @@ function pintarDetalle(g) {
   return html;
 }
 
-const botonGuardar = clave => `<button class="sec guardar" data-guardar="${esc(clave)}">${enBiblioteca(clave) ? "★ Guardado" : "☆ Guardar"}</button>`;
+const botonGuardar = clave => `<button class="btn sec chico" data-guardar="${esc(clave)}">${enBiblioteca(clave) ? "★ Guardado" : "☆ Guardar"}</button>`;
 let abiertos = new Set();  // juegos desplegados en la lista de resultados
 let verTodos = false;
 
-function pintar() {
-  const res = $("#res");
-  if (!ultimo) {
-    res.innerHTML = pintarInicio();
-    const g = res.querySelector(".desliza .chip.activa");  // que el género elegido quede a la vista
-    if (g) g.parentElement.scrollLeft = g.offsetLeft - 16;
-    return;
+function actualizarBarra() {
+  const n = biblioteca().filter(j => j.oferta).length;
+  for (const b of document.querySelectorAll("#tabbar button")) {
+    b.classList.toggle("activa", !ultimo && b.dataset.tab === vista);
+    const badge = b.querySelector(".badge");
+    if (b.dataset.tab === "mis") { if (n && !badge) b.insertAdjacentHTML("beforeend", `<span class="badge">${n}</span>`); else if (badge) n ? badge.textContent = n : badge.remove() }
   }
-  if (ultimo.cargando) { res.innerHTML = '<div class="cargando">Buscando en las tiendas…</div>'; return }
+  $("#ajustes").hidden = !!ultimo || vista !== "ajustes";
+}
+
+function pintar() {
+  actualizarBarra();
+  const res = $("#res");
+  if (!ultimo) { res.innerHTML = pintarInicio(); return }
   const volver = '<button class="volver" id="volver">← Volver</button>';
-  if (ultimo.error) { res.innerHTML = volver + `<div class="vacio error">${esc(ultimo.error)}</div>`; return }
+  if (ultimo.cargando) { res.innerHTML = `<div class="angosto">${volver}<div class="esq esq-hero"></div><div class="esq esq-fila"></div><div class="esq esq-fila"></div><div class="esq esq-fila"></div></div>`; return }
+  if (ultimo.error) { res.innerHTML = `<div class="angosto">${volver}<div class="vacio error">${esc(ultimo.error)}</div></div>`; return }
   if (!ultimo.juegos.length) {
-    res.innerHTML = volver + `<div class="vacio">No encontré "${esc(ultimo.consulta)}" en ninguna tienda.<br>Probá con menos palabras o con el nombre en inglés.</div>`;
+    res.innerHTML = `<div class="angosto">${volver}` + (ultimo.parcial
+      ? '<div class="buscando"><span class="girador"></span>Buscando en las tiendas…</div><div class="esq esq-fila"></div><div class="esq esq-fila"></div>'
+      : `<div class="vacio"><span class="ico">🤷</span>No encontré "${esc(ultimo.consulta)}" en ninguna tienda.<br>Probá con menos palabras o con el nombre en inglés.</div>`) + "</div>";
     return;
   }
   const conImp = esAR() && $("#imp").value !== "0";
@@ -2099,38 +2251,78 @@ function pintar() {
   if (ultimo.corregido) html += `<div class="corregido">Mostrando resultados para <b>${esc(ultimo.buscado)}</b></div>`;
   if (ultimo.juegos.length === 1) {
     const g = ultimo.juegos[0];
-    html += `${img(g.imagen, "portada")}<div class="juego"><h3>${esc(g.titulo)}</h3>${botonGuardar(g.clave)}</div>
-      <h2>Lo que pagarías${conImp ? " (con impuestos)" : ""}</h2>${pintarDetalle(g)}`;
+    const etqs = enGamePass(ultimo, g.clave) ? '<span class="etq gp">🎮 Incluido en Game Pass</span>' : "";
+    html += g.imagen
+      ? `<div class="hero">${img(g.imagen, "")}<div class="sombra"></div><div class="info"><h3>${esc(g.titulo)}</h3>${etqs ? `<div class="etqs">${etqs}</div>` : ""}</div></div>`
+      : `<div class="titulo-juego"><h3>${esc(g.titulo)}</h3></div>${etqs}`;
+    html += `<div class="acciones-juego"><h2 class="sub" style="margin:8px 0">Lo que pagarías${conImp ? " (con impuestos)" : ""}</h2>${botonGuardar(g.clave)}</div>${pintarDetalle(g)}`;
   } else {
     // Varios juegos (una saga, nombres parecidos): todos a la vista con su precio más barato.
     const visibles = verTodos ? ultimo.juegos : ultimo.juegos.slice(0, 12);
-    html += `<h2>Encontré ${ultimo.juegos.length} juegos${conImp ? " · precios con impuestos" : ""}</h2>` + visibles.map(g => {
+    html += `<h2 class="sub">Encontré ${ultimo.juegos.length} juegos${conImp ? " · precios con impuestos" : ""}</h2>`;
+    const esperando = ultimo.tiendas.filter(t => t.cargando);
+    if (esperando.length) html += `<div class="buscando"><span class="girador"></span>Buscando en ${esperando.map(t => esc(t.tienda)).join(" y ")}…</div>`;
+    html += visibles.map(g => {
       const m = mejorOpcion(ultimo, g.clave), o = mejorOferta(ultimo, g.clave);
       const enOferta = o && o.tienda === m?.tienda;
-      const precio = m ? `<span class="jprecio${enOferta ? " rebajado" : ""}">${fmt(m.valor, m.moneda)}<small>${enOferta ? `<b>-${o.pct}%</b> · ` : ""}${esc(m.tienda)}</small></span>` : `<span class="jprecio"><small>sin precio</small></span>`;
+      const precio = m ? `<span class="jprecio${enOferta ? " rebajado" : ""}">${fmt(m.valor, m.moneda)}<small>${enOferta ? `<b>-${o.pct}%</b> · ` : ""}${esc(corto(m.tienda))}</small></span>` : `<span class="jprecio"><small>sin precio</small></span>`;
+      const gp = enGamePass(ultimo, g.clave) ? ' <span class="etq gp">Game Pass</span>' : "";
       return `<details class="jcard" data-clave="${esc(g.clave)}"${abiertos.has(g.clave) ? " open" : ""}>
-        <summary>${img(g.mini, "mini")}<span class="jtit">${esc(g.titulo)}${enBiblioteca(g.clave) ? " ★" : ""}</span>${precio}</summary>
-        <div class="jbody">${img(g.imagen, "portada chica")}<div class="jacciones">${botonGuardar(g.clave)}</div>${pintarDetalle(g)}</div></details>`;
+        <summary>${img(g.mini, "mini")}<span class="jtit">${esc(g.titulo)}${enBiblioteca(g.clave) ? " ★" : ""}${gp}</span>${precio}</summary>
+        <div class="jbody">${img(g.imagen, "portada-chica")}<div class="acciones-juego"><span></span>${botonGuardar(g.clave)}</div>${pintarDetalle(g)}</div></details>`;
     }).join("");
-    if (visibles.length < ultimo.juegos.length) html += `<div class="acciones"><span></span><button class="sec" id="verTodos">Ver todos (${ultimo.juegos.length})</button></div>`;
+    if (visibles.length < ultimo.juegos.length) html += `<div class="mas"><button class="btn sec" id="verTodos">Ver todos (${ultimo.juegos.length})</button></div>`;
   }
-  res.innerHTML = html;
-  for (const g of ultimo.juegos) if (enBiblioteca(g.clave)) { actualizarEnBiblioteca(ultimo, g.clave); marcarVista(g.clave) }
+  res.innerHTML = `<div class="angosto">${html}</div>`;
+  if (!ultimo.parcial) for (const g of ultimo.juegos) if (enBiblioteca(g.clave)) { actualizarEnBiblioteca(ultimo, g.clave); marcarVista(g.clave) }
 }
 
 /* ---------- Eventos ---------- */
 function irAlInicio() { $("#q").value = ""; ultimo = null; pintar(); window.scrollTo({top: 0}) }
 
+// Búsqueda "en vivo": el servidor manda lo de cada tienda apenas responde.
+let pedidoBusqueda = 0;
+async function buscarEnVivo(url, n) {
+  const r = await fetch(url + "&stream=1");
+  if (!r.ok || !r.body || !r.body.getReader) throw new Error("sin stream");
+  const lector = r.body.getReader(), dec = new TextDecoder();
+  let buf = "", final = null;
+  for (;;) {
+    const {done, value} = await lector.read();
+    if (done) break;
+    buf += dec.decode(value, {stream: true});
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const linea = buf.slice(0, i); buf = buf.slice(i + 2);
+      if (!linea.startsWith("data: ")) continue;
+      const d = JSON.parse(linea.slice(6));
+      if (n !== pedidoBusqueda) { lector.cancel().catch(() => {}); return null }
+      if (!d.parcial) final = d;
+      else if (ultimo && !ultimo.cargando && !ultimo.parcial) continue;
+      ultimo = d; pintar();
+    }
+  }
+  if (!final) throw new Error("incompleto");
+  return final;
+}
+
 async function buscar(q, desdeHistorial, abrir) {
   // Guardar en el historial, así el gesto/botón "atrás" del celular vuelve al inicio.
   if (!desdeHistorial) { try { history.pushState({q}, "", "#" + encodeURIComponent(q)) } catch {} }
   $("#q").value = q; $("#q").blur();
-  ultimo = {cargando: true}; abiertos = new Set(abrir ? [abrir] : []); verTodos = false; ocultarSugerencias(); pintar();
+  const n = ++pedidoBusqueda;
+  ultimo = {cargando: true}; abiertos = new Set(abrir ? [abrir] : []); verTodos = false; ocultarSugerencias(); pintar(); window.scrollTo({top: 0});
+  const url = `/api/buscar?q=${encodeURIComponent(q)}&pais=${$("#pais").value}`;
   try {
-    const r = await fetch(`/api/buscar?q=${encodeURIComponent(q)}&pais=${$("#pais").value}`);
-    ultimo = await r.json();
-  } catch { ultimo = {error: "No se pudo conectar con el servidor. Si recién lo abriste, esperá un minuto y probá de nuevo."} }
-  pintar();
+    if (await buscarEnVivo(url, n) === null) return;
+  } catch {
+    try {
+      const d = await (await fetch(url)).json();
+      if (n !== pedidoBusqueda) return;
+      ultimo = d;
+    } catch { if (n === pedidoBusqueda) ultimo = {error: "No se pudo conectar con el servidor. Si recién lo abriste, esperá un minuto y probá de nuevo."} }
+  }
+  if (n === pedidoBusqueda) pintar();
 }
 $("#res").addEventListener("change", e => {
   const f = e.target.dataset && e.target.dataset.filtro;
@@ -2175,15 +2367,9 @@ $("#sug").addEventListener("pointerdown", e => e.preventDefault());  // que el c
 $("#sug").addEventListener("click", e => { const b = e.target.closest("[data-sug]"); if (b) buscar(b.dataset.sug) });
 $("#q").addEventListener("blur", () => setTimeout(ocultarSugerencias, 150));
 $("#res").addEventListener("click", e => {
-  const el = e.target.closest("[data-guardar],[data-buscar],[data-borrar],[data-vista],[data-orden],#actualizarTodo,#masOfertas,#volver,#limpiarFiltros,#verTodos,#avisosActivar,#avisosPrueba,#avisosApagar");
+  const el = e.target.closest("[data-guardar],[data-buscar],[data-borrar],[data-modo],#actualizarTodo,#masOfertas,#volver,#limpiarFiltros,#verTodos,#avisosActivar,#avisosPrueba,#avisosApagar");
   if (!el) return;
-  if (el.dataset.orden) { ordenOfertas = el.dataset.orden; guardar("ordenOfertas", ordenOfertas); mostrarOfertas = 40; pintar(); return }
-  if (el.dataset.vista) { vista = el.dataset.vista; guardar("vista", vista); pintar() }
-  else if (el.dataset.pct) { filtroPct = Number(el.dataset.pct); guardar("pctMin", filtroPct); mostrarOfertas = 40; pintar() }
-  else if (el.dataset.evento) { filtroEvento = el.dataset.evento; guardar("filtroEvento", filtroEvento); mostrarOfertas = 40; pintar() }
-  else if (el.dataset.orden) { ordenOfertas = el.dataset.orden; guardar("ordenOfertas", ordenOfertas); mostrarOfertas = 40; pintar() }
-  else if (el.dataset.genero) { filtroGenero = el.dataset.genero; guardar("filtroGenero", filtroGenero); mostrarOfertas = 40; pintar() }
-  else if (el.dataset.tienda) { filtroTienda = el.dataset.tienda; guardar("filtroTienda", filtroTienda); mostrarOfertas = 40; pintar() }
+  if (el.dataset.modo) { modoOfertas = el.dataset.modo; guardar("modoOfertas", modoOfertas); pintar() }
   else if (el.id === "verTodos") { verTodos = true; pintar() }
   else if (el.id === "limpiarFiltros") {
     filtroPct = 10; filtroTienda = "todas"; filtroGenero = "todos"; filtroEvento = "todos";
@@ -2210,12 +2396,23 @@ $("#res").addEventListener("click", e => {
   else if (el.id === "volver") { if (history.state && history.state.q) history.back(); else irAlInicio() }
   else if (el.id === "actualizarTodo") actualizarTodo();
 });
-$("#pais").addEventListener("change", () => { guardar("pais", $("#pais").value); actualizarAjustes(); const q = $("#q").value.trim(); if (q && ultimo) buscar(q); else pintar() });
+$("#tabbar").addEventListener("click", e => {
+  const b = e.target.closest("[data-tab]");
+  if (!b) return;
+  const misma = !ultimo && vista === b.dataset.tab;
+  vista = b.dataset.tab; guardar("vista", vista);
+  if (ultimo) { pedidoBusqueda++; $("#q").value = ""; ultimo = null }
+  pintar(); window.scrollTo({top: 0, behavior: misma ? "smooth" : "auto"});
+});
+$("#pais").addEventListener("change", () => { guardar("pais", $("#pais").value); actualizarAjustes(); pintar() });
 $("#imp").addEventListener("change", () => { guardar("imp2", $("#imp").value); actualizarAjustes(); pintar() });
 $("#tipoDolar").addEventListener("change", () => { guardar("tipoDolar2", $("#tipoDolar").value); actualizarAjustes(); pintar() });
-$("#btnAjustes").addEventListener("click", () => { $("#ajustes").open = !$("#ajustes").open });
-$("h1").addEventListener("click", () => { if (history.state && history.state.q) history.back(); else irAlInicio() });
+$("#logo").addEventListener("click", () => { if (history.state && history.state.q) history.back(); else irAlInicio() });
 window.addEventListener("popstate", e => { if (e.state && e.state.q) buscar(e.state.q, true); else irAlInicio() });
+// Al bajar, el encabezado se achica (queda solo el buscador)
+let compacta = false;
+window.addEventListener("scroll", () => { const c = scrollY > 60; if (c !== compacta) { compacta = c; $(".top").classList.toggle("compacta", c) } }, {passive: true});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 actualizarAjustes(); pintar(); cargarDolar().then(revisarSiHaceFalta); estadoAvisos();
 </script>
 </body>
@@ -2306,7 +2503,28 @@ class Manejador(BaseHTTPRequestHandler):
                 pais = "AR"
             if not q:
                 return self._json({"error": "Falta el nombre del juego"}, 400)
-            return self._json(buscar_todo(q, pais))
+            if not (args.get("stream") or [""])[0]:
+                return self._json(enriquecer(buscar_todo(q, pais), pais))
+            # Resultados en vivo: cada tienda se manda apenas responde (formato "event-stream").
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.close_connection = True
+            cortado = [False]
+
+            def mandar(datos):
+                if cortado[0]:
+                    return
+                try:
+                    texto = json.dumps(enriquecer(datos, pais), ensure_ascii=False)
+                    self.wfile.write(f"data: {texto}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                except OSError:
+                    cortado[0] = True  # cerraron la app o buscaron otra cosa
+            mandar(buscar_todo(q, pais, parcial=mandar))
+            return
         if ruta == "/api/alertas/estado":
             return self._json({"configurado": alertas_configuradas()})
         if ruta == "/api/estado":
@@ -2318,7 +2536,10 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/api/descuentos":
             pais = (args.get("pais") or ["AR"])[0].upper()
             pais = pais if pais in PAISES else "AR"
-            return self._json(ofertas_para(pais))
+            datos = ofertas_para(pais)
+            if pais in _ofertas_json and not datos.get("cargando"):
+                return self._enviar(200, _ofertas_json[pais], "application/json; charset=utf-8")
+            return self._json(datos)
         if ruta == "/api/dolar":
             try:
                 return self._json(cotizacion_dolar())
@@ -2329,6 +2550,8 @@ class Manejador(BaseHTTPRequestHandler):
         ic = icono(ruta)
         if ic:
             return self._enviar(200, ic[0], ic[1], "public, max-age=604800")
+        if ruta == "/sw.js":
+            return self._enviar(200, SERVICE_WORKER, "text/javascript; charset=utf-8", "no-cache")
         if ruta == "/healthz":
             return self._enviar(200, "ok", "text/plain")
         self._enviar(404, "No encontrado", "text/plain; charset=utf-8")
@@ -2402,6 +2625,97 @@ def _guardar_archivo(nombre, datos, sha):
         # No sabíamos la versión actual del archivo: buscarla y reintentar una vez
         cuerpo["sha"] = _github("GET", f"contents/{nombre}?ref={RAMA_ALERTAS}")["sha"]
         return _github("PUT", f"contents/{nombre}", cuerpo).get("content", {}).get("sha")
+
+
+# --- Game Pass: qué juegos de Xbox están incluidos en la suscripción ---
+def ids_gamepass(pais):
+    return cacheado(("gamepass", pais), lambda: set(_xbox_ids_gamepass(pais)), ttl=6 * 3600)
+
+
+def marcar_gamepass(tienda, r, ids):
+    if tienda.startswith("Xbox") and r.get("url", "").rsplit("/", 1)[-1] in ids:
+        r["gamepass"] = True
+
+
+# --- Mínimo histórico: el precio más bajo visto de cada juego en cada tienda ---
+# historial.json (rama datos-alertas): {clave: [precio mínimo, fecha, moneda, desde cuándo se sigue]}
+_hist = {"datos": None, "sha": None, "cambio": False, "guardado": 0}
+_hist_lock = threading.Lock()
+DIAS_PARA_MINIMO = 30  # recién con un mes de datos se puede decir "precio más bajo"
+
+
+def _hist_datos():
+    if _hist["datos"] is None:
+        with _hist_lock:
+            if _hist["datos"] is None:
+                datos = None
+                if _hay_donde_guardar():
+                    try:
+                        datos, _hist["sha"] = _leer_archivo("historial.json")
+                    except Exception as e:
+                        print(f"[historial] {type(e).__name__}: {e}", file=sys.stderr)
+                _hist["datos"] = datos or {}
+    return _hist["datos"]
+
+
+def _dias(desde, hasta):
+    try:
+        return (date.fromisoformat(hasta) - date.fromisoformat(desde)).days
+    except ValueError:
+        return 0
+
+
+def historial_anotar(tienda, r):
+    """Suma al resultado 'minimo' (estuvo más barato) o 'es_minimo' (es el más bajo
+    visto) y registra el precio de hoy."""
+    precio, moneda = r.get("precio") or 0, r.get("moneda") or ""
+    if precio <= 0 or r.get("tipo") == "extra":
+        return
+    hoy = time.strftime("%Y-%m-%d", time.gmtime())
+    k = hashlib.sha1(f'{tienda.split()[0]}|{normalizar(r.get("titulo", ""))}'.encode()).hexdigest()[:12]
+    datos = _hist_datos()
+    reg = datos.get(k)
+    if reg and reg[2] != moneda:
+        reg = None
+    if reg:
+        minimo, fecha, _, desde = reg
+        if minimo < precio * 0.97:
+            r["minimo"] = {"precio": minimo, "fecha": fecha}
+        elif r.get("precio_original") and precio <= minimo * 1.001 and _dias(desde, hoy) >= DIAS_PARA_MINIMO:
+            r["es_minimo"] = True
+    # Los mínimos de hace más de 6 meses se renuevan (los precios en pesos suben con la inflación).
+    if not reg or precio < reg[0] or _dias(reg[1], hoy) > 180:
+        with _hist_lock:
+            datos[k] = [precio, hoy, moneda, reg[3] if reg else hoy]
+            _hist["cambio"] = True
+
+
+def historial_guardar():
+    """Guarda en GitHub como mucho cada 6 horas, y solo si hubo cambios."""
+    if not _hist["cambio"] or not _hay_donde_guardar() or time.time() - _hist["guardado"] < 6 * 3600:
+        return
+    try:
+        with _hist_lock:
+            copia = dict(_hist["datos"])
+            _hist["cambio"] = False
+        _hist["sha"] = _guardar_archivo("historial.json", copia, _hist["sha"])
+        _hist["guardado"] = time.time()
+    except Exception as e:
+        _hist["cambio"] = True
+        print(f"[historial] {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def enriquecer(datos, pais):
+    """Agrega Game Pass y mínimo histórico a los resultados de una búsqueda."""
+    try:
+        ids = ids_gamepass(pais)
+        for t in datos.get("tiendas", []):
+            for r in t.get("resultados", []):
+                marcar_gamepass(t["tienda"], r, ids)
+                historial_anotar(t["tienda"], r)
+    except Exception as e:
+        print(f"[enriquecer] {type(e).__name__}: {e}", file=sys.stderr)
+    return datos
 
 
 # Cuándo se vio cada oferta por primera vez (Steam y Xbox no lo informan; Nintendo sí).
@@ -2736,12 +3050,49 @@ def armar_ofertas(pais):
             _cache.pop(("descuentos", pais, 20), None)
         datos = dict(mega_descuentos(pais), actualizado=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         marcar_recientes(datos["items"])
+        try:
+            ids = ids_gamepass(pais)
+            for i in datos["items"]:
+                marcar_gamepass(i["tienda"], i, ids)
+                historial_anotar(i["tienda"], i)
+            historial_guardar()
+        except Exception as e:
+            print(f"[historial] {type(e).__name__}: {e}", file=sys.stderr)
         _ofertas_listas[pais] = datos
+        _ofertas_json[pais] = compactar_ofertas(datos)
     except Exception as e:
         print(f"[ofertas {pais}] {type(e).__name__}: {e}", file=sys.stderr)
     finally:
         with _armando_lock:
             _armando.discard(pais)
+
+
+_ofertas_json = {}  # la lista ya convertida a texto liviano, lista para mandar
+CAMPOS_OFERTA = ("titulo", "tienda", "mini", "descuento", "precio", "precio_original", "moneda", "termina",
+                 "desde", "pop", "generos", "eventos", "de_nintendo", "gamepass", "minimo", "es_minimo")
+
+
+def compactar_ofertas(datos):
+    """Solo los datos que muestra la app (sin links ni campos vacíos): pesa ~3 veces menos."""
+    items = []
+    for i in datos["items"]:
+        c = {k: i[k] for k in CAMPOS_OFERTA if i.get(k) not in (None, False, [], "")}
+        if "pop" in c:
+            c["pop"] = round(c["pop"], 3)
+        for corto, largo in PREFIJOS_IMAGEN.items():  # el comienzo de las imágenes se repite: se abrevia
+            if c.get("mini", "").startswith(largo):
+                c["mini"] = corto + c["mini"][len(largo):]
+        items.append(c)
+    resto = {k: v for k, v in datos.items() if k != "items"}
+    return json.dumps({**resto, "items": items, "prefijos": PREFIJOS_IMAGEN}, ensure_ascii=False,
+                      separators=(",", ":")).encode("utf-8")
+
+
+PREFIJOS_IMAGEN = {
+    "x:": "https://store-images.s-microsoft.com/image/",
+    "n:": "https://assets.nintendo.com/image/upload/c_fill,w_240,h_240/f_auto/q_auto/",
+    "s:": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/",
+}
 
 
 def ofertas_para(pais):
@@ -2760,6 +3111,7 @@ def precalentar_descuentos():
     primera = True
     while True:
         armar_ofertas("AR")  # primero las ofertas, que es lo que más tarda
+        historial_guardar()  # precios vistos en búsquedas
         try:
             revisar_alertas("AR")  # avisos por Telegram (si están configurados)
         except Exception as e:

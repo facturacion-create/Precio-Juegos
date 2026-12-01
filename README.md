@@ -13,15 +13,20 @@ App web para el celular que compara el precio de un juego en **Steam**, **Xbox**
 - **Autocompleta** mientras escribís y **corrige errores** ("cyberpunck" → Cyberpunk, "elden rign" → Elden Ring). Entiende abreviaturas (GTA, RE4, COD, BOTW, RDR2, TLOU…) y números romanos (GTA 5 = GTA V).
 - Si la búsqueda coincide con varios juegos (una saga: "resident evil", "final fantasy"), muestra **todos en una lista** con su precio más barato. Tocás uno y se abre el detalle.
 - En el detalle de cada tienda: link a la tienda, desglose de impuestos y **otras ediciones** (Deluxe, Switch 2, etc.). Los DLC están aparte.
-- **Verde = en oferta** (precio de antes tachado y porcentaje). La etiqueta **"Más barato"** marca la tienda más conveniente.
+- **Los resultados llegan a medida que responde cada tienda** (no hay que esperar a la más lenta).
+- **Verde = en oferta** (precio de antes tachado y porcentaje). Etiquetas: **Más barato** (la tienda más conveniente), **🏆 Mínimo histórico** (el precio más bajo que vimos), **📉 Estuvo a $X** (cuándo estuvo más barato) y **Game Pass** (incluido en la suscripción de Xbox).
 
 ### Mis juegos ⭐
 - Tocá **☆ Guardar** en un juego para seguir su precio. La lista se guarda en el celular.
 - Al abrir la app revisa solos tus juegos y muestra arriba un **aviso verde** si alguno está en oferta (con **NUEVO** si la oferta no estaba antes).
 
-### Mega descuentos 🔥
+### Pantalla
+Abajo hay una barra con **🔥 Ofertas · ⭐ Mis juegos · ⚙️ Ajustes**. El buscador está siempre arriba (se achica al bajar). Todo entra en el ancho del celular, sin deslizar de costado. La app queda guardada en el celular: abre al instante aunque el servidor esté dormido o no haya señal, y se actualiza sola.
+
+### Ofertas 🔥
 - Ofertas de Steam y Xbox desde **-20%** y de Nintendo eShop Argentina desde **-10%** (filtro **🍄 De Nintendo** para Mario, Zelda, Pokémon…), con portada, precio final y fecha de fin.
-- **Órdenes:** 🆕 Recientes (agrupadas Hoy / Ayer / Esta semana / Antes) · ⭐ Más vendidos · 🔥 Mayor descuento · ⏰ Terminan pronto · 💲 Más baratos.
+- Se ven en **grilla de portadas** o en **lista** (botones ▦ / ☰).
+- **Órdenes:** 🆕 Recientes (agrupadas Hoy / Ayer / Esta semana / Antes) · ⭐ Más vendidos · 🔥 Mayor descuento · ⏰ Terminan pronto · 💲 Más baratos · 🏆 Mínimos históricos.
 - **Filtros:** eventos (Black Friday, ofertas de editor, rebajas de Steam… se detectan solos), porcentaje, tienda y género.
 - Tocá una oferta para compararla en todas las tiendas.
 
@@ -37,7 +42,7 @@ Un bot de Telegram (**@MELI_OFF_BOT**) te escribe:
 Nunca repite una oferta ya avisada. Se activa desde la app: **Mis juegos → 🔔 Avisos por Telegram → Activar → Iniciar** en Telegram.
 
 ### Ajustes ⚙️
-Botón arriba a la derecha: impuestos según tu provincia, cómo pagás los dólares (tarjeta = dólar oficial, o tus dólares = MEP) y país.
+Pestaña de abajo a la derecha: impuestos según tu provincia, cómo pagás los dólares (tarjeta = dólar oficial, o tus dólares = MEP) y país.
 
 ---
 
@@ -69,7 +74,7 @@ Nunca van en el código (el repositorio es público).
 
 ### Ramas de GitHub
 - **`main`**: el código de la app (Render publica desde acá; cada cambio se publica solo).
-- **`datos-alertas`**: datos que la app guarda sola (`alertas.json`: tu lista, el chat de Telegram y lo ya avisado; `primera_vez.json`: cuándo apareció cada oferta). **No tocar.**
+- **`datos-alertas`**: datos que la app guarda sola (`alertas.json`: tu lista, el chat de Telegram y lo ya avisado; `primera_vez.json`: cuándo apareció cada oferta; `historial.json`: el precio más bajo visto de cada juego). **No tocar.**
 
 ### Límites del plan gratis
 - **Render:** 750 horas por mes. Con la app despierta de 8 a 1 usa ~535 horas. Si se pasara, Render la pausa hasta el mes siguiente (no cobra: no hay tarjeta cargada). Si creás otra app en la misma cuenta, las horas se comparten.

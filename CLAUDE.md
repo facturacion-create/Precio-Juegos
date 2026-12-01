@@ -32,7 +32,15 @@ App de comparación de precios de juegos (Steam / Xbox / Nintendo eShop, Argenti
 - `marcar_recientes()`: `desde` = inicio real (Nintendo) o primera vez vista (persistido en `primera_vez.json`).
 - `revisar_alertas()` (cada hora): juegos de la lista en oferta + eventos nuevos (al momento) y "ofertas nuevas" en `HORARIOS_OFERTAS_NUEVAS` (10, 16, 22 AR), agrupado por consola (`_por_consola`, `CONSOLAS`). Guarda en GitHub solo si cambió algo. Vinculación de Telegram: `/api/alertas/vincular` → link `t.me/<bot>?start=<código>` → `/api/alertas/confirmar` lee `getUpdates`.
 
+## Rendimiento y extras
+- `/api/buscar?stream=1`: "event-stream" con resultados parciales (`buscar_todo(parcial=...)`, una línea `data:` por tienda que responde; la última sin `parcial`). Tiendas pendientes van con `cargando: true`. El front (`buscarEnVivo`) cae a `/api/buscar` normal si falla.
+- `/api/descuentos` manda `_ofertas_json[pais]` (bytes ya armados por `compactar_ofertas`: solo `CAMPOS_OFERTA`, sin vacíos, imágenes abreviadas con `PREFIJOS_IMAGEN` que el front expande con `expandir()`).
+- `enriquecer()`: `gamepass` (ids de `ids_gamepass`, cache 6 h) e historial (`historial_anotar`: `minimo` si estuvo ≥3% más barato, `es_minimo` con ≥30 días de datos; `historial.json` en datos-alertas, se guarda cada ≥6 h con `historial_guardar`; mínimos de más de 180 días se renuevan por inflación).
+- Portadas de Steam: los juegos nuevos tienen la imagen en carpeta con hash → `_steam_header()` con `include_assets` de GetItems (header.jpg directo da 404).
+- Service worker `/sw.js` (`SERVICE_WORKER`): "/" red primero con corte a 2,5 s → versión guardada; íconos cache. Cambiar `CACHE` si hace falta forzar.
+
 ## Front (JS dentro de `HTML`)
+- Barra de abajo (`#tabbar`, `vista` = ofertas/mis/ajustes); `#ajustes` es una sección fija que se muestra/oculta (no se re-pinta). Ofertas en grilla (`.tile`) o lista (`modoOfertas`). Nada de filas con scroll horizontal: las pastillas hacen `flex-wrap`.
 - Un solo listener de clicks en `#res` con una **lista blanca de selectores** (`closest("...")`): al agregar botones nuevos, sumar su id/atributo ahí o no responden.
 - Clases CSS: ojo con nombres repetidos (`.oferta` ya es la fila de Mega descuentos).
 - Estado del usuario en `localStorage` (Mis juegos, filtros, llave de avisos); envolver en try/catch (`leer`/`guardar`).
