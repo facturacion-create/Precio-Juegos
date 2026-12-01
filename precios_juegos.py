@@ -1562,7 +1562,6 @@ img{max-width:100%}
 .fila1{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;max-height:40px;overflow:hidden;transition:max-height .2s,margin .2s,opacity .2s}
 .top.compacta .fila1{max-height:0;margin-bottom:0;opacity:0}
 h1{font-size:1.12rem;margin:0;cursor:pointer;font-weight:800;letter-spacing:-.01em;white-space:nowrap}
-.cot-chip{background:rgba(255,255,255,.17);border-radius:99px;padding:4px 10px;font-size:.76rem;font-weight:600;white-space:nowrap}
 .buscador{position:relative;display:block}
 .buscador input{width:100%;border:none;border-radius:16px;background:var(--campo);color:var(--campo-txt);padding:13px 52px 13px 42px;font-size:16px;box-shadow:0 2px 10px rgba(0,0,0,.12);outline:none;-webkit-appearance:none;appearance:none}
 .buscador input::-webkit-search-cancel-button{display:none}
@@ -1749,7 +1748,7 @@ h2.sub{font-size:.78rem;text-transform:uppercase;letter-spacing:.07em;color:var(
 </head>
 <body>
 <header class="top"><div class="top-in">
-  <div class="fila1"><h1 id="logo">🎮 Precios de Juegos</h1><span class="cot-chip" id="cotChip" hidden></span></div>
+  <div class="fila1"><h1 id="logo">🎮 Precios de Juegos</h1></div>
   <form id="f" class="buscador" autocomplete="off">
     <span class="lupa">🔍</span>
     <input id="q" type="search" placeholder="¿Qué juego buscás?" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" required>
@@ -1847,8 +1846,6 @@ function actualizarAjustes() {
   $("#imp").closest("label").style.display = ar ? "" : "none";
   $("#tipoDolar").closest("label").style.display = ar ? "" : "none";
   const d = dolar && dolar[$("#tipoDolar").value];
-  $("#cotChip").hidden = !(ar && d);
-  if (ar && d) $("#cotChip").textContent = `US$ 1 = ${fmt(d.venta, "ARS")}`;
   if (!ar) $("#cot").textContent = "Precios en la moneda de cada tienda, sin impuestos locales.";
   else if (!dolar) $("#cot").textContent = "No se pudo obtener la cotización del dólar.";
   else if (d) {
