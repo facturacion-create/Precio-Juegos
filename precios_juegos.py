@@ -666,6 +666,57 @@ def _nintendo_precios(nsuids, pais):
     return precios
 
 
+# Nintendo bloquea (error 403) si se le piden muchos precios seguidos. Por eso:
+# memoria de precios (2-3 horas; hasta 24 h si Nintendo está bloqueando), una consulta
+# por vez con pausa entre cada una, y si bloquea se espera 30 minutos antes de insistir.
+_precios_nin = {}  # (región, nsuid) -> (cuándo, datos o None si no está a la venta)
+_nin_lock = threading.Lock()
+_nin_estado = {"ultima": 0.0, "bloqueado_hasta": 0.0}
+
+
+def nintendo_precios(nsuids, pais, frescura=2 * 3600):
+    ahora = time.time()
+    faltan = [n for n in nsuids if ahora - _precios_nin.get((pais, n), (0, None))[0] > frescura]
+    error = None
+    for i in range(0, len(faltan), 50):
+        if time.time() < _nin_estado["bloqueado_hasta"]:
+            error = error or RuntimeError("Nintendo está limitando las consultas")
+            break
+        tanda = faltan[i:i + 50]
+        try:
+            with _nin_lock:
+                espera = 1.0 - (time.time() - _nin_estado["ultima"])
+                if espera > 0:
+                    time.sleep(espera)
+                try:
+                    precios = _nintendo_precios(tanda, pais)
+                finally:
+                    _nin_estado["ultima"] = time.time()
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 429):
+                _nin_estado["bloqueado_hasta"] = time.time() + 30 * 60
+                print(f"[nintendo] bloqueo {e.code}: pausa de 30 minutos", file=sys.stderr)
+            error = e
+            break
+        except Exception as e:
+            error = e
+            break
+        cuando = time.time()
+        for n in tanda:
+            _precios_nin[(pais, n)] = (cuando, precios.get(n))
+    salida = {}
+    for n in nsuids:
+        cuando, datos = _precios_nin.get((pais, n), (0, None))
+        if datos and ahora - cuando < 24 * 3600:
+            salida[n] = datos
+    if error and not salida and not any((pais, n) in _precios_nin for n in nsuids):
+        raise error  # no hay nada guardado para mostrar
+    if len(_precios_nin) > 20000:  # limpieza simple
+        for k in sorted(_precios_nin, key=lambda k: _precios_nin[k][0])[:5000]:
+            _precios_nin.pop(k, None)
+    return salida
+
+
 def buscar_nintendo(consulta, pais):
     juegos = preparar(consulta, _nintendo_buscar(consulta))[:40]
     if not juegos:
@@ -678,9 +729,9 @@ def buscar_nintendo(consulta, pais):
         paises = [pais, "US"]  # primero la región local, después EE.UU.
     for p in paises:
         try:
-            precios = _nintendo_precios(nsuids, p)
+            precios = nintendo_precios(nsuids, p, frescura=30 * 60)
         except Exception as e:
-            salida.append(resultado_tienda(f"Nintendo eShop ({p})", error=describir_error(e)))
+            salida.append(resultado_tienda("Nintendo eShop" if len(paises) == 1 else f"Nintendo eShop ({p})", error=describir_error(e)))
             continue
         items = []
         for j in juegos:
@@ -934,15 +985,12 @@ def _descuentos_nintendo(pais, minimo):
     ids = list(juegos)
     for region in regiones:
         nombre = "Nintendo eShop " + ("EE.UU." if region == "US" else PAISES[region]["nombre"]) if len(regiones) > 1 else "Nintendo eShop"
-        def precios(tanda, region=region):
-            try:
-                return _nintendo_precios(tanda, region)
-            except Exception as e:
-                print(f"[nintendo ofertas] {type(e).__name__}: {e}", file=sys.stderr)
-                return {}
-        with ThreadPoolExecutor(max_workers=6) as ex:  # la API acepta hasta 50 por consulta
-            tandas = list(ex.map(precios, [ids[i:i + 50] for i in range(0, len(ids), 50)]))
-        for tanda in tandas:
+        try:  # de a 50, una por vez y con memoria de 3 horas (ver nintendo_precios)
+            precios = nintendo_precios(ids, region, frescura=3 * 3600)
+        except Exception as e:
+            print(f"[nintendo ofertas] {type(e).__name__}: {e}", file=sys.stderr)
+            precios = {}
+        for tanda in [precios]:
             for nsuid, pr in tanda.items():
                 if not pr["precio_original"]:
                     continue  # en esta región no está en oferta
