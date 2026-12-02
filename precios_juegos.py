@@ -403,11 +403,15 @@ def resultado_tienda(tienda, items=None, error=None, aviso=None, buscar_url=None
 
 def describir_error(e):
     if isinstance(e, urllib.error.HTTPError):
+        if e.code in (403, 429):
+            return "La tienda está limitando las consultas: probá de nuevo en un rato"
         return f"La tienda respondió con error {e.code}"
     if isinstance(e, urllib.error.URLError):
         return "No se pudo conectar con la tienda"
     if isinstance(e, TimeoutError):
         return "La tienda tardó demasiado en responder"
+    if isinstance(e, RuntimeError):
+        return f"{e}: probá de nuevo en un rato"
     return f"Error inesperado: {type(e).__name__}"
 
 
