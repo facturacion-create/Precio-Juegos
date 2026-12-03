@@ -263,13 +263,15 @@ def _sacar_descriptores(palabras):
     ['refantazio','atlus','35th','anniversary','edition'] -> ['refantazio']."""
     palabras = list(palabras)
     sacadas_numero = False
+    sacadas = 0
     plataformas = {"nintendo", "switch", "xbox", "series", "one", "windows", "pc", "ps4", "ps5"}
     while palabras:
         ultima = re.sub(r"[™®]", "", palabras[-1].lower())
         if ultima == "2" and len(palabras) > 1 and palabras[-2].lower().startswith("switch"):
             palabras.pop()  # 'Nintendo Switch 2 Edition'
-        elif ultima in PALABRAS_EDICION or ultima in plataformas:
-            palabras.pop()
+        elif ultima in PALABRAS_EDICION or ultima in plataformas or (ultima == "plus" and sacadas):
+            palabras.pop()  # 'Premium Plus Edition': 'plus' cuenta solo pegado a la edición
+            sacadas += 1
         elif re.search(r"\d", ultima) and re.search(r"(st|nd|rd|th)$", ultima):
             sacadas_numero = True  # '35th'
             palabras.pop()
@@ -324,6 +326,10 @@ def clave(titulo):
     'Red Dead Redemption 2: Edición Definitiva' -> 'red dead redemption 2'."""
     t = normalizar(sin_edicion(titulo))
     t = re.sub(r"^(edicion \w+|version) de ", "", t)  # 'Edición definitiva de X', 'Versión de X'
+    # 'Premium Plus Edition de X' (así nombra Xbox en español): solo si todo lo de antes es edición
+    m = re.match(r"^((?:\w+ ){0,3}(?:edition|edicion))(?: \w+)? de ", t)
+    if m and all(w in PALABRAS_EDICION or w == "plus" for w in m.group(1).split()):
+        t = t[m.end():]
     t = re.sub(r"\s+para xbox (one|series x s|series)$", "", t)
     t = re.sub(r"(\s+(para|for) (windows|pc|xbox)\b.*)$", "", t)
     if re.search(r"\b(edition|edicion)\b", t):  # 'X Digital Deluxe Edition' (sin separador)
@@ -656,7 +662,8 @@ def _nintendo_precios(nsuids, pais):
     })
     precios = {}
     for p in http_json(url).get("prices", []):
-        if p.get("sales_status") != "onsale" or "regular_price" not in p:
+        # "preorder" = preventa (todavía no salió, pero ya se puede comprar)
+        if p.get("sales_status") not in ("onsale", "preorder") or "regular_price" not in p:
             continue
         regular = float(p["regular_price"]["raw_value"])
         oferta = p.get("discount_price")
@@ -666,6 +673,7 @@ def _nintendo_precios(nsuids, pais):
             "moneda": p["regular_price"].get("currency", ""),
             "termina": (oferta or {}).get("end_datetime"),  # cuándo termina la oferta
             "empieza": (oferta or {}).get("start_datetime"),  # cuándo empezó (solo Nintendo lo informa)
+            **({"preventa": True} if p.get("sales_status") == "preorder" else {}),
         }
     return precios
 
@@ -2259,7 +2267,7 @@ function pintarDetalle(g) {
     const {it, c, otras} = f;
     const nota = it.titulo.toLowerCase() !== g.titulo.toLowerCase() ? it.titulo : "";
     const pct = c.original ? Math.round((1 - c.valor / c.original) * 100) : 0;
-    const etqs = [f === mejor ? '<span class="etq mejor">Más barato</span>' : "", it.es_minimo ? '<span class="etq min">🏆 Mínimo histórico</span>' : "", it.gamepass ? '<span class="etq gp">Game Pass</span>' : ""].join("");
+    const etqs = [f === mejor ? '<span class="etq mejor">Más barato</span>' : "", it.es_minimo ? '<span class="etq min">🏆 Mínimo histórico</span>' : "", it.gamepass ? '<span class="etq gp">Game Pass</span>' : "", it.preventa ? '<span class="etq">Preventa</span>' : ""].join("");
     const det = [`<p><a class="link" href="${esc(it.url)}" target="_blank" rel="noopener">Ver en la tienda ↗</a></p>`];
     if (c.original) det.push(`<p>En oferta: antes <span class="tachado">${fmt(c.original, c.moneda)}</span></p>`);
     if (it.minimo) det.push(`<p>📉 Estuvo a <b>${precioMinimo(it)}</b> en ${esc(mesCorto(it.minimo.fecha))}.</p>`);
