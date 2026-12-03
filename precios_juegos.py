@@ -502,6 +502,8 @@ def buscar_steam(consulta, pais):
             it["_tipo"] = "extra"
         if d and d.get("imagen"):
             it["imagen"] = it["mini"] = d["imagen"]
+        if d and d.get("preventa") and not it["gratis"]:
+            it["preventa"] = True
     return resultado_tienda(
         "Steam", preparar(consulta, items)[:10],
         buscar_url="https://store.steampowered.com/search/?term=" + urllib.parse.quote(consulta),
@@ -552,6 +554,12 @@ def _xbox_precio(producto):
                 return p
         break  # solo el primer SKU (el juego base)
     return None
+
+
+def _xbox_preventa(producto):
+    for dsa in producto.get("DisplaySkuAvailabilities", [])[:1]:
+        return bool(((dsa.get("Sku") or {}).get("Properties") or {}).get("IsPreOrder"))
+    return False
 
 
 def _xbox_plataformas(producto):
@@ -612,6 +620,7 @@ def buscar_xbox(consulta, pais):
             "moneda": precio.get("CurrencyCode", ""),
             "gratis": lista == 0,
             "url": f"https://www.xbox.com/{locale}/games/store/x/{prod['ProductId']}",
+            **({"preventa": True} if _xbox_preventa(prod) else {}),
         })
     items = preparar(consulta, items)
     # A igual parecido, preferir los que se juegan en consola.
@@ -862,7 +871,8 @@ def _steam_items(appids, pais):
     for k in range(0, len(appids), 50):
         entrada = {"ids": [{"appid": a} for a in appids[k:k + 50]],
                    "context": {"language": "spanish", "country_code": pais},
-                   "data_request": {"include_basic_info": True, "include_tag_count": 8, "include_assets": True}}
+                   "data_request": {"include_basic_info": True, "include_tag_count": 8, "include_assets": True,
+                                    "include_release": True}}
         url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?" + urllib.parse.urlencode(
             {"input_json": json.dumps(entrada)})
         try:
@@ -881,6 +891,8 @@ def _steam_items(appids, pais):
                 "termina": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(fin)) if fin else None,
                 "tags": it.get("tagids") or [],
                 "imagen": _steam_header(it.get("assets") or {}),
+                # "próximamente" pero con precio = preventa
+                "preventa": bool((it.get("release") or {}).get("is_coming_soon") and op.get("final_price_in_cents")),
             }
     return salida
 
