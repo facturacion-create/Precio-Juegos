@@ -39,9 +39,13 @@
  "avisados": {
   "the witcher 3 wild hunt|Xbox": 60,
   "the witcher 3 wild hunt|Steam": 60,
-  "clive barker s hellraiser revival|Steam": 25
+  "silver pines|Steam": 20,
+  "onimusha way of the sword|Steam": 20
  },
- "eventos_vistos": [],
+ "eventos_vistos": [
+  "VR Forever Festival",
+  "KONAMI Publisher Sale"
+ ],
  "ofertas_vistas": [
   "0014131867",
   "005da813b2",
