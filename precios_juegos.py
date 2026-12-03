@@ -1416,7 +1416,17 @@ def estado_tiendas(pais="AR"):
         resultado["Dólar"] = f"error: {describir_error(e)}"
     ok = ok and resultado["Dólar"] == "ok"
     try:
-        ofertas = _ofertas_listas.get(pais) or mega_descuentos(pais)
+        # Si la app recién arrancó, la lista se arma en segundo plano (tarda varios
+        # minutos en Render): se espera un rato, pero no se la arma acá, porque la
+        # revisión se cortaba por tiempo y mandaba un mail de falla sin motivo.
+        limite = time.time() + 120
+        ofertas = ofertas_para(pais)
+        while ofertas.get("cargando") and time.time() < limite:
+            time.sleep(5)
+            ofertas = ofertas_para(pais)
+        if ofertas.get("cargando"):
+            resultado["Ofertas"] = "armando la lista (la app recién arrancó)"
+            return {"ok": ok, "detalle": resultado, "hora": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())}
         cuenta = {}
         for i in ofertas["items"]:
             cuenta[i["tienda"]] = cuenta.get(i["tienda"], 0) + 1
