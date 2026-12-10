@@ -1575,7 +1575,7 @@ def icono(ruta):
 # Service worker: guarda la app en el celular para que abra al instante (aunque el
 # servidor esté dormido o no haya señal) y se actualiza sola cuando hay conexión.
 SERVICE_WORKER = r"""
-const CACHE = "precios-v3";
+const CACHE = "precios-v4";
 self.addEventListener("install", e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(["/", "/icon-192.png?v=2"]))) });
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {
@@ -1630,7 +1630,7 @@ HTML = r"""<!doctype html>
 :root{--bg:#f3f2f8;--card:#fff;--txt:#17171c;--sub:#6b6b78;--borde:#e6e4ee;--chip:#efedf6;--acento:#7c3aed;--acento2:#4f46e5;--ok:#0f9d58;--okbg:#e7f6ee;--warn:#c2410c;--err:#dc2626;--barra:rgba(255,255,255,.86);--sombra:0 1px 2px rgba(20,10,50,.06),0 4px 14px rgba(20,10,50,.06);--campo:#fff;--campo-txt:#17171c}
 @media (prefers-color-scheme: dark){:root{--bg:#0d0c12;--card:#18171f;--txt:#ececf1;--sub:#9d9cab;--borde:#2a2935;--chip:#24232e;--acento:#a78bfa;--acento2:#818cf8;--ok:#34d399;--okbg:#0f2a20;--warn:#fb923c;--err:#f87171;--barra:rgba(20,19,27,.86);--sombra:0 1px 2px rgba(0,0,0,.4),0 4px 14px rgba(0,0,0,.25);--campo:#232230;--campo-txt:#ececf1}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{overflow-x:clip;max-width:100%}
+html,body{overflow-x:clip;max-width:100%;overscroll-behavior-y:none}
 body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-wrap:anywhere}
 a{color:inherit}
 input,select,button{font:inherit;color:inherit}
