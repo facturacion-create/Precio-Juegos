@@ -1639,10 +1639,9 @@ details>summary{cursor:pointer;list-style:none}
 details>summary::-webkit-details-marker{display:none}
 img{max-width:100%}
 /* ---------- Encabezado ---------- */
-.top{position:sticky;top:0;z-index:30;background:linear-gradient(135deg,#7c3aed 0%,#5b21b6 55%,#4338ca 100%);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 14px;border-radius:0 0 22px 22px;box-shadow:0 6px 20px rgba(76,29,149,.25)}
+.top{position:sticky;top:0;z-index:30;background:linear-gradient(135deg,#7c3aed 0%,#5b21b6 55%,#4338ca 100%);color:#fff;padding:calc(env(safe-area-inset-top) + 8px) 16px 12px;border-radius:0 0 22px 22px;box-shadow:0 6px 20px rgba(76,29,149,.25)}
 .top-in{max-width:960px;margin:0 auto}
-.fila1{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;max-height:40px;overflow:hidden;transition:max-height .2s,margin .2s,opacity .2s}
-.top.compacta .fila1{max-height:0;margin-bottom:0;opacity:0}
+.fila1{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
 h1{font-size:1.12rem;margin:0;cursor:pointer;font-weight:800;letter-spacing:-.01em;white-space:nowrap}
 .buscador{position:relative;display:block}
 .buscador input{width:100%;border:none;border-radius:16px;background:var(--campo);color:var(--campo-txt);padding:13px 52px 13px 42px;font-size:16px;box-shadow:0 2px 10px rgba(0,0,0,.12);outline:none;-webkit-appearance:none;appearance:none}
@@ -2509,8 +2508,6 @@ $("#tipoDolar").addEventListener("change", () => { guardar("tipoDolar2", $("#tip
 $("#logo").addEventListener("click", () => { if (history.state && history.state.q) history.back(); else irAlInicio() });
 window.addEventListener("popstate", e => { if (e.state && e.state.q) buscar(e.state.q, true); else irAlInicio() });
 // Al bajar, el encabezado se achica (queda solo el buscador)
-let compacta = false;
-window.addEventListener("scroll", () => { const c = scrollY > 60; if (c !== compacta) { compacta = c; $(".top").classList.toggle("compacta", c) } }, {passive: true});
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 actualizarAjustes(); pintar(); cargarDolar().then(revisarSiHaceFalta); estadoAvisos();
 </script>
