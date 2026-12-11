@@ -1,11 +1,6 @@
 {
  "juegos": [
   {
-   "clave": "bioshock legacy",
-   "titulo": "BioShock: Legacy Edition",
-   "pais": "AR"
-  },
-  {
    "clave": "the witcher 3 wild hunt",
    "titulo": "The Witcher 3: Wild Hunt — Remastered",
    "pais": "AR"
@@ -48,8 +43,6 @@
   "onimusha way of the sword|Xbox": 20,
   "silver pines|Nintendo eShop": 20,
   "reanimal|Steam": 30,
-  "bioshock legacy|Nintendo eShop": 65,
-  "bioshock legacy|Steam": 80,
   "onimusha way of the sword|Nintendo eShop": 20
  },
  "eventos_vistos": [
