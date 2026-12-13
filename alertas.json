@@ -1,6 +1,11 @@
 {
  "juegos": [
   {
+   "clave": "resident evil 7 biohazard",
+   "titulo": "RESIDENT EVIL 7 biohazard",
+   "pais": "AR"
+  },
+  {
    "clave": "the witcher 3 wild hunt",
    "titulo": "The Witcher 3: Wild Hunt — Remastered",
    "pais": "AR"
