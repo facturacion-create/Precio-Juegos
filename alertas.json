@@ -21,11 +21,6 @@
    "pais": "AR"
   },
   {
-   "clave": "silver pines",
-   "titulo": "Silver Pines",
-   "pais": "AR"
-  },
-  {
    "clave": "onimusha way of the sword",
    "titulo": "Onimusha: Way of the Sword",
    "pais": "AR"
@@ -38,10 +33,8 @@
  ],
  "avisados": {
   "the witcher 3 wild hunt|Xbox": 60,
-  "silver pines|Steam": 20,
   "onimusha way of the sword|Steam": 20,
   "onimusha way of the sword|Xbox": 20,
-  "silver pines|Nintendo eShop": 20,
   "reanimal|Steam": 30,
   "onimusha way of the sword|Nintendo eShop": 20
  },
