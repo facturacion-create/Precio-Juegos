@@ -1,6 +1,11 @@
 {
  "juegos": [
   {
+   "clave": "resident evil village",
+   "titulo": "Resident Evil Village",
+   "pais": "AR"
+  },
+  {
    "clave": "resident evil 7 biohazard",
    "titulo": "RESIDENT EVIL 7 biohazard",
    "pais": "AR"
