@@ -11,7 +11,7 @@ App de comparación de precios de juegos (Steam / Xbox / Nintendo eShop, Argenti
 ## Despliegue y ramas
 - Render publica en cada push. Puede estar publicando desde `main` o desde `claude/game-price-comparison-script-bflwdl` (se le pidió al usuario cambiarlo a `main`): **subir siempre a las dos ramas** (`git push origin HEAD:main` y a la rama de trabajo).
 - Rama `datos-alertas`: la escribe la app sola (`alertas.json`, `primera_vez.json`). No tocar ni hacer que Render publique desde ahí.
-- Keep-alive: **cron-job.org** (configurado por el usuario, `*/10 0-3,11-23 * * *` UTC = 8 a 1 hora argentina). El cron de GitHub Actions no sirvió (corría ~1 vez por hora).
+- Keep-alive: `mantener_despierta()` (la app se visita sola en `RENDER_EXTERNAL_URL`/healthz cada 10 min, 8 a 1 AR) + **cron-job.org** (configurado por el usuario, `*/10 0-3,11-23 * * *` UTC = 8 a 1 hora argentina). El cron de GitHub Actions no sirvió (corría ~1 vez por hora).
 - Variables en Render: `TELEGRAM_TOKEN`, `GITHUB_TOKEN_ALERTAS` (fine-grained, Contents RW, solo este repo). Nunca pedir que las peguen en el chat.
 
 ## Fuentes de datos (no oficiales, pueden cambiar)

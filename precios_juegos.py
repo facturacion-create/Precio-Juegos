@@ -3221,8 +3221,26 @@ def precalentar_descuentos():
         time.sleep(55 * 60)
 
 
+def mantener_despierta():
+    """En Render (plan gratis) la app se duerme tras 15 minutos sin visitas. El
+    aviso externo (cron-job.org) a veces falla, así que la app también se visita
+    sola cada 10 minutos, de 8 a 1 hora argentina (para no pasar las horas gratis)."""
+    url = os.environ.get("RENDER_EXTERNAL_URL")
+    if not url:
+        return
+    while True:
+        time.sleep(10 * 60)
+        hora_ar = (time.gmtime().tm_hour - 3) % 24
+        if hora_ar >= 8 or hora_ar < 1:
+            try:
+                urllib.request.urlopen(url.rstrip("/") + "/healthz", timeout=30).read()
+            except Exception as e:
+                print(f"[despierta] {type(e).__name__}: {e}", file=sys.stderr)
+
+
 def main():
     threading.Thread(target=precalentar_descuentos, daemon=True).start()
+    threading.Thread(target=mantener_despierta, daemon=True).start()
     puerto = int(os.environ.get("PORT", "8000"))
     host = os.environ.get("HOST", "0.0.0.0")
     servidor = ThreadingHTTPServer((host, puerto), Manejador)
