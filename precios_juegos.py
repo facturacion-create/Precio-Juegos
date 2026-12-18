@@ -2013,6 +2013,17 @@ function mejorOferta(datos, clave) {
   return f ? {tienda: f.nombre, valor: f.c.valor, moneda: f.c.moneda, pct: Math.round((1 - f.c.valor / f.c.original) * 100)} : null;
 }
 
+// Las ofertas del juego en cada tienda (una por tienda, la más barata).
+function todasOfertas(datos, clave) {
+  const salida = [];
+  for (const f of opciones(datos, clave).filas) {
+    if (f.global || !(f.c.valor > 0 && f.c.original) || salida.some(o => o.tienda === f.nombre)) continue;
+    salida.push({tienda: f.nombre, valor: f.c.valor, moneda: f.c.moneda, pct: Math.round((1 - f.c.valor / f.c.original) * 100)});
+  }
+  return salida;
+}
+const ofertasDe = j => j.ofertas || (j.oferta ? [j.oferta] : []);
+
 function actualizarEnBiblioteca(datos, clave) {
   const b = biblioteca(); const j = b.find(j => j.clave === clave && j.pais === datos.pais);
   if (!j) return;
@@ -2025,6 +2036,7 @@ function actualizarEnBiblioteca(datos, clave) {
   // "nueva" = la oferta no estaba la última vez que se revisó (para resaltarla)
   if (o) o.nueva = !j.oferta || j.oferta.tienda !== o.tienda || j.oferta.pct !== o.pct || !!j.oferta.nueva;
   j.oferta = o;
+  j.ofertas = todasOfertas(datos, clave);
   j.fecha = Date.now();
   guardarBiblioteca(b);
 }
@@ -2033,13 +2045,13 @@ function alternarGuardado(clave) {
   const g = ultimo.juegos.find(g => g.clave === clave);
   let b = biblioteca();
   if (enBiblioteca(clave)) b = b.filter(j => !(j.clave === clave && j.pais === $("#pais").value));
-  else b.unshift({clave, titulo: g.titulo, mini: g.mini, pais: $("#pais").value, mejor: mejorOpcion(ultimo, clave), oferta: mejorOferta(ultimo, clave), fecha: Date.now()});
+  else b.unshift({clave, titulo: g.titulo, mini: g.mini, pais: $("#pais").value, mejor: mejorOpcion(ultimo, clave), oferta: mejorOferta(ultimo, clave), ofertas: todasOfertas(ultimo, clave), fecha: Date.now()});
   guardarBiblioteca(b); pintar(); sincronizarAvisos();
 }
 
 let vista = leer("vista", "ofertas"), ofertas = null, filtroPct = Number(leer("pctMin", "") || 10), filtroTienda = leer("filtroTienda", "") || "todas", mostrarOfertas = 40;
 let ordenOfertas = leer("ordenOfertas", "") || "recientes", filtroGenero = leer("filtroGenero", "") || "todos", filtroEvento = leer("filtroEvento", "") || "todos";
-let modoOfertas = leer("modoOfertas", "") || "grilla", filtroEditor = leer("filtroEditor", "") || "todos";
+let modoOfertas = leer("modoOfertas", "") || "grilla", filtroEditor = leer("filtroEditor", "") || "todos", filtroMis = leer("filtroMis", "") || "todos";
 if (!["ofertas", "mis", "ajustes"].includes(vista)) vista = "ofertas";
 
 // "Termina el 25/11" si la oferta vence en los próximos 15 días
@@ -2181,7 +2193,18 @@ function pintarOfertas() {
 function pintarBiblioteca() {
   const b = biblioteca();
   if (!b.length) return `<div class="vacio"><span class="ico">⭐</span>Buscá un juego arriba y tocá <b>☆ Guardar</b> para seguir su precio.<br>Te avisa cuando entra en oferta.</div>${pintarAvisos()}`;
-  return `<div class="bib">${b.map((j, i) => {
+  // Filtro: todos / en oferta / en oferta en una consola
+  const opcionesMis = [["todos", "Todos mis juegos"], ["oferta", "🔥 En oferta"], ["Steam", "🔥 En oferta en Steam"], ["Xbox", "🔥 En oferta en Xbox"], ["Nintendo eShop", "🔥 En oferta en Nintendo"]];
+  if (!opcionesMis.some(o => o[0] === filtroMis)) filtroMis = "todos";
+  const cuantos = k => b.filter(j => k === "oferta" ? ofertasDe(j).length : ofertasDe(j).some(o => o.tienda === k)).length;
+  const sel = opcionesMis.find(o => o[0] === filtroMis);
+  const barra = `<div class="barra-filtros"><label class="pill${filtroMis !== "todos" ? " activa" : ""}"><span>${esc(sel[1])}</span>
+    <select data-filtro="mis">${opcionesMis.map(o => `<option value="${esc(o[0])}"${o[0] === filtroMis ? " selected" : ""}>${esc(o[1])}${o[0] === "todos" ? ` (${b.length})` : ` (${cuantos(o[0])})`}</option>`).join("")}</select></label></div>`;
+  const lista = b.map((j, i) => [j, i]).filter(([j]) => filtroMis === "todos" || (filtroMis === "oferta" ? ofertasDe(j).length : ofertasDe(j).some(o => o.tienda === filtroMis)));
+  if (!lista.length) return `${barra}<div class="vacio"><span class="ico">🔍</span>Ninguno de tus juegos está en oferta ${filtroMis === "oferta" ? "ahora" : "en " + esc(sel[1].replace("🔥 En oferta en ", ""))}.<br>Te avisamos cuando entre alguno.</div>${pintarAvisos()}`;
+  return `${barra}<div class="bib">${lista.map(([j, i]) => {
+    // Con una consola elegida, se muestra la oferta de esa consola
+    const of = filtroMis !== "todos" && filtroMis !== "oferta" ? ofertasDe(j).find(o => o.tienda === filtroMis) : j.oferta;
     let cambio = "";
     if (j.anterior && j.mejor && j.anterior.moneda === j.mejor.moneda) {
       const dif = j.mejor.valor - j.anterior.valor;
@@ -2190,8 +2213,8 @@ function pintarBiblioteca() {
     const f = new Date(j.fecha).toLocaleDateString("es-AR", {day: "numeric", month: "short"});
     return `<div class="bib-item">${img(j.mini, "mini")}
       <div class="info" data-buscar="${esc(j.titulo)}" data-clave="${esc(j.clave)}" data-pais="${esc(j.pais)}"><div class="nom">${esc(j.titulo)}</div>
-        <div class="meta">${j.oferta ? `<span class="enoferta">🔥 -${j.oferta.pct}% en ${esc(corto(j.oferta.tienda))}</span>` : j.mejor ? `Más barato en ${esc(corto(j.mejor.tienda))}` : "Sin precio"} · ${f}${j.pais !== "AR" ? " · " + esc(PAISES[j.pais]?.nombre || j.pais) : ""}</div></div>
-      <div class="p${j.oferta ? " baja" : ""}">${j.mejor ? fmt(j.mejor.valor, j.mejor.moneda) : "—"}${cambio}</div>
+        <div class="meta">${of ? `<span class="enoferta">🔥 -${of.pct}% en ${esc(corto(of.tienda))}</span>` : j.mejor ? `Más barato en ${esc(corto(j.mejor.tienda))}` : "Sin precio"} · ${f}${j.pais !== "AR" ? " · " + esc(PAISES[j.pais]?.nombre || j.pais) : ""}</div></div>
+      <div class="p${of ? " baja" : ""}">${of && of !== j.oferta ? fmt(of.valor, of.moneda) : j.mejor ? fmt(j.mejor.valor, j.mejor.moneda) : "—"}${of && of !== j.oferta ? "" : cambio}</div>
       <button class="x" data-borrar="${i}" aria-label="Quitar">✕</button></div>`;
   }).join("")}</div>
   <div class="acciones"><span style="font-size:.78rem;color:var(--sub)">${revisando ? esc(revisando) : "Se revisan solos al abrir la app."}</span><button class="btn sec chico" id="actualizarTodo"${revisando ? " disabled" : ""}>↻ Actualizar</button></div>
@@ -2431,6 +2454,7 @@ $("#res").addEventListener("change", e => {
   if (f === "tienda") { filtroTienda = v; guardar("filtroTienda", v) }
   if (f === "editor") { filtroEditor = v; guardar("filtroEditor", v) }
   if (f === "genero") { filtroGenero = v; guardar("filtroGenero", v) }
+  if (f === "mis") { filtroMis = v; guardar("filtroMis", v) }
   mostrarOfertas = 40; pintar();
 });
 $("#res").addEventListener("toggle", e => {
