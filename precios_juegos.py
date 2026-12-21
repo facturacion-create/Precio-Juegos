@@ -3057,6 +3057,8 @@ def revisar_alertas(pais="AR"):
             return None  # todavía no se conectó el chat desde la app
         antes = json.dumps(estado, sort_keys=True)
         lineas, mis_ofertas = [], []
+        hoy = int(time.time() // 86400)
+        estado.setdefault("sin_oferta", {})
         # 1) Juegos de la lista en oferta
         for j in estado.get("juegos", []):
             try:
@@ -3066,12 +3068,19 @@ def revisar_alertas(pais="AR"):
             for t in datos["tiendas"]:
                 mismos = [r for r in t["resultados"] if r.get("clave") == j["clave"] and r.get("tipo") != "extra"
                           and r.get("precio_original") and r["precio"] > 0]
+                clave_aviso = f'{j["clave"]}|{t["tienda"]}'
                 if not mismos:
-                    estado["avisados"].pop(f'{j["clave"]}|{t["tienda"]}', None)  # ya no está en oferta
+                    # Puede ser que la tienda no contestó bien esta vez: se olvida lo avisado
+                    # recién cuando la oferta falta por más de un día (si no, se repetía el aviso).
+                    if clave_aviso in estado["avisados"]:
+                        desde = estado["sin_oferta"].setdefault(clave_aviso, int(time.time()))
+                        if time.time() - desde >= 24 * 3600:
+                            estado["avisados"].pop(clave_aviso, None)
+                            estado["sin_oferta"].pop(clave_aviso, None)
                     continue
+                estado["sin_oferta"].pop(clave_aviso, None)
                 r = min(mismos, key=lambda r: r["precio"])
                 pct = round((1 - r["precio"] / r["precio_original"]) * 100)
-                clave_aviso = f'{j["clave"]}|{t["tienda"]}'
                 if estado["avisados"].get(clave_aviso, 0) >= pct:
                     continue  # ya avisado (o era mejor oferta)
                 estado["avisados"][clave_aviso] = pct
@@ -3105,7 +3114,6 @@ def revisar_alertas(pais="AR"):
             import hashlib
             # Memoria de 30 días por oferta (url -> [mayor % visto, día en que se vio por última vez]):
             # una oferta que vuelve a aparecer no se avisa de nuevo, salvo que haya bajado más.
-            hoy = int(time.time() // 86400)
             marca = lambda i: hashlib.sha1(i["url"].encode()).hexdigest()[:10]
             memoria = estado.get("ofertas_pct")
             if not memoria:
@@ -3161,6 +3169,7 @@ def actualizar_lista_alertas(juegos):
                             for j in juegos if j.get("clave") and j.get("titulo")][:100]
         # olvidar lo avisado de juegos que se sacaron de la lista
         estado["avisados"] = {k: v for k, v in estado["avisados"].items() if k.split("|")[0] in claves}
+        estado["sin_oferta"] = {k: v for k, v in (estado.get("sin_oferta") or {}).items() if k in estado["avisados"]}
         if json.dumps(estado, sort_keys=True) != antes:
             guardar_alertas(estado, sha)
         return len(estado["juegos"])
