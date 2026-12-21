@@ -2953,7 +2953,7 @@ def _github(metodo, ruta, datos=None):
 
 def leer_alertas():
     """(estado, sha). Estado vacío si todavía no existe."""
-    vacio = {"juegos": [], "avisados": {}, "eventos_vistos": [], "ofertas_vistas": [], "ultimo_turno": None,
+    vacio = {"juegos": [], "avisados": {}, "eventos_vistos": [], "ofertas_pct": {}, "ultimo_turno": None,
              "chat_id": None, "llave": ""}
     archivo = os.environ.get("ALERTAS_ARCHIVO")
     if archivo:
@@ -3103,15 +3103,23 @@ def revisar_alertas(pais="AR"):
         items = ofertas.get("items") or []
         if items:
             import hashlib
-            marca = lambda i: hashlib.sha1(f'{i["url"]}|{i["descuento"]}'.encode()).hexdigest()[:10]
-            vistas = set(estado.get("ofertas_vistas") or [])
-            if not vistas:
-                estado["ofertas_vistas"] = sorted(marca(i) for i in items)  # primera vez: punto de partida
+            # Memoria de 30 días por oferta (url -> [mayor % visto, día en que se vio por última vez]):
+            # una oferta que vuelve a aparecer no se avisa de nuevo, salvo que haya bajado más.
+            hoy = int(time.time() // 86400)
+            marca = lambda i: hashlib.sha1(i["url"].encode()).hexdigest()[:10]
+            memoria = estado.get("ofertas_pct")
+            if not memoria:
+                estado["ofertas_pct"] = {marca(i): [i["descuento"], hoy] for i in items}  # punto de partida
+                estado.pop("ofertas_vistas", None)
                 estado["ultimo_turno"] = turno
             elif turno and estado.get("ultimo_turno") != turno:
                 nuevas, juegos_vistos = [], set()
-                for i in sorted((i for i in items if marca(i) not in vistas and (i["descuento"] >= 40 or i.get("de_nintendo"))),
-                                key=lambda i: (i.get("pop", 1), -i["descuento"])):
+                candidatas = []
+                for i in items:
+                    antes_pct = (memoria.get(marca(i)) or [0])[0]
+                    if i["descuento"] > antes_pct and (i["descuento"] >= 40 or i.get("de_nintendo")):
+                        candidatas.append(dict(i, _antes=antes_pct))
+                for i in sorted(candidatas, key=lambda i: (i.get("pop", 1), -i["descuento"])):
                     c = (clave(i["titulo"]), i["tienda"].split()[0])  # un renglón por juego en cada consola
                     if c not in juegos_vistos:
                         juegos_vistos.add(c)
@@ -3124,10 +3132,15 @@ def revisar_alertas(pais="AR"):
                     filas = []
                     for i in nuevas:
                         fin = f' · hasta el {_fecha_corta(i["termina"])}' if i.get("termina") else ""
-                        filas.append((i["tienda"], f'• {i["titulo"]}  -{i["descuento"]}% → {_precio_final(i["precio"], i["moneda"])}{fin}'))
+                        mas = f' (bajó más: antes -{i["_antes"]}%)' if i["_antes"] else ""
+                        filas.append((i["tienda"], f'• {i["titulo"]}  -{i["descuento"]}% → {_precio_final(i["precio"], i["moneda"])}{mas}{fin}'))
                     lineas += [f"🆕 *OFERTAS NUEVAS* ({len(nuevas)})"] + _por_consola(filas, maximo=6)
-                # Recordar solo las ofertas vigentes (así el archivo no crece)
-                estado["ofertas_vistas"] = sorted(marca(i) for i in items)
+                for i in items:
+                    m = marca(i)
+                    previo = memoria.get(m)
+                    # si la oferta había terminado (no se vio ayer), se guarda el % de ahora
+                    memoria[m] = [max(i["descuento"], previo[0]) if previo and hoy - previo[1] <= 1 else i["descuento"], hoy]
+                estado["ofertas_pct"] = {m: v for m, v in memoria.items() if hoy - v[1] <= 30}
                 estado["ultimo_turno"] = turno
         estado.pop("resumenes", None)
         estado.pop("ultimo_resumen", None)
