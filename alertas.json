@@ -1,11 +1,6 @@
 {
  "juegos": [
   {
-   "clave": "resident evil 7 biohazard",
-   "titulo": "RESIDENT EVIL 7 biohazard",
-   "pais": "AR"
-  },
-  {
    "clave": "the witcher 3 wild hunt",
    "titulo": "The Witcher 3: Wild Hunt — Remastered",
    "pais": "AR"
@@ -41,8 +36,6 @@
   "onimusha way of the sword|Steam": 20,
   "onimusha way of the sword|Xbox": 20,
   "reanimal|Steam": 30,
-  "resident evil 7 biohazard|Steam": 60,
-  "resident evil 7 biohazard|Xbox": 60,
   "final fantasy tactics the ivalice chronicles|Xbox": 40,
   "final fantasy resonance|Xbox": 10,
   "reanimal|Xbox": 25,
@@ -55,7 +48,6 @@
   "final fantasy tactics the ivalice chronicles|Nintendo eShop": 40,
   "reanimal|Nintendo eShop": 20,
   "clive barker s hellraiser revival|Nintendo eShop": 25,
-  "resident evil 7 biohazard|Nintendo eShop": 50,
   "final fantasy resonance|Nintendo eShop": 10,
   "onimusha way of the sword|Nintendo eShop": 20
  },
