@@ -1,11 +1,6 @@
 {
  "juegos": [
   {
-   "clave": "resident evil village",
-   "titulo": "Resident Evil Village",
-   "pais": "AR"
-  },
-  {
    "clave": "resident evil 7 biohazard",
    "titulo": "RESIDENT EVIL 7 biohazard",
    "pais": "AR"
@@ -46,8 +41,6 @@
   "onimusha way of the sword|Steam": 20,
   "onimusha way of the sword|Xbox": 20,
   "reanimal|Steam": 30,
-  "resident evil village|Xbox": 75,
-  "resident evil village|Nintendo eShop": 40,
   "resident evil 7 biohazard|Steam": 60,
   "resident evil 7 biohazard|Xbox": 60,
   "final fantasy tactics the ivalice chronicles|Xbox": 40,
@@ -58,7 +51,6 @@
   "final fantasy tactics the ivalice chronicles|Steam": 40,
   "final fantasy resonance|Steam": 10,
   "clive barker s hellraiser revival|Steam": 25,
-  "resident evil village|Steam": 75,
   "the witcher 3 wild hunt|Nintendo eShop": 30,
   "final fantasy tactics the ivalice chronicles|Nintendo eShop": 40,
   "reanimal|Nintendo eShop": 20,
