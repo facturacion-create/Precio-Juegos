@@ -1,6 +1,11 @@
 {
  "juegos": [
   {
+   "clave": "tormented souls 2",
+   "titulo": "Tormented Souls 2",
+   "pais": "AR"
+  },
+  {
    "clave": "phantom blade zero",
    "titulo": "Phantom Blade Zero",
    "pais": "AR"
