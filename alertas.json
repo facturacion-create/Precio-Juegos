@@ -1,6 +1,11 @@
 {
  "juegos": [
   {
+   "clave": "phantom blade zero",
+   "titulo": "Phantom Blade Zero",
+   "pais": "AR"
+  },
+  {
    "clave": "the witcher 3 wild hunt",
    "titulo": "The Witcher 3: Wild Hunt — Remastered",
    "pais": "AR"
