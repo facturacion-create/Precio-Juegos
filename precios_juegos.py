@@ -1101,6 +1101,7 @@ def _descuentos_xbox(titulos, pais):
                 "_rango": uso.get("30Days", 0),
                 "moneda": pr.get("CurrencyCode", ""), "descuento": round((1 - lista_ / msrp) * 100),
                 "url": f"https://www.xbox.com/{locale}/games/store/x/{prod['ProductId']}",
+                **({"termina": pr["_fin"]} if pr.get("_fin") else {}),
             })
     _popularidad(salida, "_rango", mayor_es_mejor=True)  # más calificaciones en 30 días = más jugado
     return salida
@@ -2015,7 +2016,7 @@ function mejorOpcion(datos, clave) {
 function mejorOferta(datos, clave) {
   const {filas} = opciones(datos, clave);
   const f = filas.find(f => f.c.valor > 0 && f.c.original);
-  return f ? {tienda: f.nombre, valor: f.c.valor, moneda: f.c.moneda, pct: Math.round((1 - f.c.valor / f.c.original) * 100)} : null;
+  return f ? {tienda: f.nombre, valor: f.c.valor, moneda: f.c.moneda, pct: Math.round((1 - f.c.valor / f.c.original) * 100), termina: f.it.termina || null} : null;
 }
 
 // Las ofertas del juego en cada tienda (una por tienda, la más barata).
@@ -2023,7 +2024,7 @@ function todasOfertas(datos, clave) {
   const salida = [];
   for (const f of opciones(datos, clave).filas) {
     if (f.global || !(f.c.valor > 0 && f.c.original) || salida.some(o => o.tienda === f.nombre)) continue;
-    salida.push({tienda: f.nombre, valor: f.c.valor, moneda: f.c.moneda, pct: Math.round((1 - f.c.valor / f.c.original) * 100)});
+    salida.push({tienda: f.nombre, valor: f.c.valor, moneda: f.c.moneda, pct: Math.round((1 - f.c.valor / f.c.original) * 100), termina: f.it.termina || null});
   }
   return salida;
 }
@@ -2228,7 +2229,7 @@ function pintarBiblioteca() {
     const f = new Date(j.fecha).toLocaleDateString("es-AR", {day: "numeric", month: "short"});
     return `<div class="bib-item">${img(j.mini, "mini")}
       <div class="info" data-buscar="${esc(j.titulo)}" data-clave="${esc(j.clave)}" data-pais="${esc(j.pais)}"><div class="nom">${esc(j.titulo)}</div>
-        <div class="meta">${of ? `<span class="enoferta">🔥 -${of.pct}% en ${esc(corto(of.tienda))}</span>` : j.mejor ? `Más barato en ${esc(corto(j.mejor.tienda))}` : "Sin precio"} · ${f}${j.pais !== "AR" ? " · " + esc(PAISES[j.pais]?.nombre || j.pais) : ""}</div></div>
+        <div class="meta">${of ? `<span class="enoferta">🔥 -${of.pct}% en ${esc(corto(of.tienda))}</span>${hastaTexto(of.termina) ? ` · <span class="vence">${esc(hastaTexto(of.termina))}</span>` : ""}` : j.mejor ? `Más barato en ${esc(corto(j.mejor.tienda))}` : "Sin precio"} · ${f}${j.pais !== "AR" ? " · " + esc(PAISES[j.pais]?.nombre || j.pais) : ""}</div></div>
       <div class="p${of ? " baja" : ""}">${of && of !== j.oferta ? fmt(of.valor, of.moneda) : j.mejor ? fmt(j.mejor.valor, j.mejor.moneda) : "—"}${of && of !== j.oferta ? "" : cambio}</div>
       <button class="x" data-borrar="${i}" aria-label="Quitar">✕</button></div>`;
   }).join("")}</div>
@@ -2308,7 +2309,7 @@ function pintarAlertas() {
   const enOferta = biblioteca().filter(j => j.oferta && j.pais === $("#pais").value);
   if (!enOferta.length) return "";
   return `<div class="alerta"><b>🔥 ${enOferta.length === 1 ? "Un juego de tu lista está" : enOferta.length + " juegos de tu lista están"} en oferta</b>${enOferta.map(j =>
-    `<div class="alerta-item" data-buscar="${esc(j.titulo)}" data-clave="${esc(j.clave)}" data-pais="${esc(j.pais)}">${img(j.mini, "mini")}<span style="flex:1;min-width:0">${esc(j.titulo)}${j.oferta.nueva ? ' <span class="etq nueva">NUEVO</span>' : ""}<span class="t">-${j.oferta.pct}% en ${esc(corto(j.oferta.tienda))}</span></span><span class="p">${fmt(j.oferta.valor, j.oferta.moneda)}</span></div>`).join("")}</div>`;
+    `<div class="alerta-item" data-buscar="${esc(j.titulo)}" data-clave="${esc(j.clave)}" data-pais="${esc(j.pais)}">${img(j.mini, "mini")}<span style="flex:1;min-width:0">${esc(j.titulo)}${j.oferta.nueva ? ' <span class="etq nueva">NUEVO</span>' : ""}<span class="t">-${j.oferta.pct}% en ${esc(corto(j.oferta.tienda))}${hastaTexto(j.oferta.termina) ? " · " + esc(hastaTexto(j.oferta.termina)) : ""}</span></span><span class="p">${fmt(j.oferta.valor, j.oferta.moneda)}</span></div>`).join("")}</div>`;
 }
 
 // Cuando abrís un juego en oferta, deja de marcarse como "NUEVO".
