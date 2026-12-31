@@ -504,6 +504,8 @@ def buscar_steam(consulta, pais):
             it["imagen"] = it["mini"] = d["imagen"]
         if d and d.get("preventa") and not it["gratis"]:
             it["preventa"] = True
+        if d and d.get("termina") and it.get("precio_original"):
+            it["termina"] = d["termina"]
     return resultado_tienda(
         "Steam", preparar(consulta, items)[:10],
         buscar_url="https://store.steampowered.com/search/?term=" + urllib.parse.quote(consulta),
@@ -551,7 +553,9 @@ def _xbox_precio(producto):
                 continue
             p = (a.get("OrderManagementData") or {}).get("Price")
             if p:
-                return p
+                fin = ((a.get("Conditions") or {}).get("EndDate") or "")[:19]
+                # fin de la oferta (la fecha 9998 = sin fin)
+                return dict(p, _fin=fin + "Z" if fin and not fin.startswith("9") else None)
         break  # solo el primer SKU (el juego base)
     return None
 
@@ -621,6 +625,7 @@ def buscar_xbox(consulta, pais):
             "gratis": lista == 0,
             "url": f"https://www.xbox.com/{locale}/games/store/x/{prod['ProductId']}",
             **({"preventa": True} if _xbox_preventa(prod) else {}),
+            **({"termina": precio["_fin"]} if msrp > lista and precio.get("_fin") and not _xbox_preventa(prod) else {}),
         })
     items = preparar(consulta, items)
     # A igual parecido, preferir los que se juegan en consola.
@@ -2064,6 +2069,16 @@ function terminaTexto(iso) {
   return "Termina el " + f.toLocaleDateString("es-AR", {day: "numeric", month: "numeric"});
 }
 
+// "⏰ Hasta el 4/1" (o "Termina hoy / mañana") para la oferta de cada tienda en la búsqueda
+function hastaTexto(iso) {
+  if (!iso) return "";
+  const f = new Date(iso), dias = (f - Date.now()) / 864e5;
+  if (isNaN(dias) || dias < 0 || dias > 365) return "";
+  if (dias < 1) return "⏰ Termina hoy";
+  if (dias < 2) return "⏰ Termina mañana";
+  return "⏰ Hasta el " + f.toLocaleDateString("es-AR", {day: "numeric", month: "numeric"});
+}
+
 function pintarInicio() {
   if (vista === "ajustes") return "";
   if (vista === "ofertas") return pintarAlertas() + `<div class="titulo-seccion"><h2>🔥 Ofertas</h2>${ofertas && ofertas.items ? `<div class="modo"><button data-modo="grilla" class="${modoOfertas === "grilla" ? "activa" : ""}" aria-label="Grilla">▦</button><button data-modo="lista" class="${modoOfertas === "lista" ? "activa" : ""}" aria-label="Lista">☰</button></div>` : ""}</div>` + pintarOfertas();
@@ -2313,14 +2328,14 @@ function pintarDetalle(g) {
     const pct = c.original ? Math.round((1 - c.valor / c.original) * 100) : 0;
     const etqs = [f === mejor ? '<span class="etq mejor">Más barato</span>' : "", it.es_minimo ? '<span class="etq min">🏆 Mínimo histórico</span>' : "", it.gamepass ? '<span class="etq gp">Game Pass</span>' : "", it.preventa ? '<span class="etq">Preventa</span>' : ""].join("");
     const det = [`<p><a class="link" href="${esc(it.url)}" target="_blank" rel="noopener">Ver en la tienda ↗</a></p>`];
-    if (c.original) det.push(`<p>En oferta: antes <span class="tachado">${fmt(c.original, c.moneda)}</span></p>`);
+    if (c.original) det.push(`<p>En oferta: antes <span class="tachado">${fmt(c.original, c.moneda)}</span>${pct && hastaTexto(it.termina) ? ` · termina el ${esc(new Date(it.termina).toLocaleDateString("es-AR", {weekday: "long", day: "numeric", month: "long"}))}` : ""}</p>`);
     if (it.minimo) det.push(`<p>📉 Estuvo a <b>${precioMinimo(it)}</b> en ${esc(mesCorto(it.minimo.fecha))}.</p>`);
     if (it.gamepass) det.push(`<p>🎮 Incluido en Game Pass: si tenés la suscripción, lo jugás sin comprarlo.</p>`);
     if (c.partes.length) det.push(`<p>${c.partes.map(esc).join("<br>")}</p>`);
     if (otras.length) det.push(`<p>Otras ediciones en esta tienda:</p><ul>${otras.map(o => `<li><a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.titulo)}</a>: ${o.precio_original ? `<span class="rebajado">${fmt(calcular(o).valor, calcular(o).moneda)} <b>-${Math.round((1 - o.precio / o.precio_original) * 100)}%</b></span>` : fmt(calcular(o).valor, calcular(o).moneda)}</li>`).join("")}</ul>`);
     if (f.t.aviso) det.push(`<p class="warn">${esc(f.t.aviso)}</p>`);
     return `<details class="fila${f === mejor ? " mejor" : ""}"><summary>${logo(f.nombre)}
-      <span class="quien"><span class="tienda">${esc(f.nombre)}</span>${nota ? `<span class="nota">${esc(nota)}</span>` : ""}${it.minimo && !pct ? `<span class="nota">📉 Estuvo a ${precioMinimo(it)}</span>` : ""}${etqs ? `<span class="etqs">${etqs}</span>` : ""}</span>
+      <span class="quien"><span class="tienda">${esc(f.nombre)}</span>${nota ? `<span class="nota">${esc(nota)}</span>` : ""}${it.minimo && !pct ? `<span class="nota">📉 Estuvo a ${precioMinimo(it)}</span>` : ""}${pct && hastaTexto(it.termina) ? `<span class="nota vence">${esc(hastaTexto(it.termina))}</span>` : ""}${etqs ? `<span class="etqs">${etqs}</span>` : ""}</span>
       <span class="precio${pct ? " rebajado" : ""}">${fmt(c.valor, c.moneda)}${pct ? `<small><s>${fmt(c.original, c.moneda)}</s> <b>-${pct}%</b></small>` : ""}</span>
     </summary><div class="det">${det.join("")}</div></details>`;
   }).join("")}</div>` : "";
