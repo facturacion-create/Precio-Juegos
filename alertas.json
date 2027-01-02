@@ -31,11 +31,6 @@
    "pais": "AR"
   },
   {
-   "clave": "reanimal",
-   "titulo": "REANIMAL",
-   "pais": "AR"
-  },
-  {
    "clave": "onimusha way of the sword",
    "titulo": "Onimusha: Way of the Sword",
    "pais": "AR"
@@ -50,10 +45,8 @@
   "the witcher 3 wild hunt|Xbox": 60,
   "onimusha way of the sword|Steam": 20,
   "onimusha way of the sword|Xbox": 20,
-  "reanimal|Steam": 30,
   "final fantasy tactics the ivalice chronicles|Xbox": 40,
   "final fantasy resonance|Xbox": 10,
-  "reanimal|Xbox": 25,
   "clive barker s hellraiser revival|Xbox": 25,
   "the witcher 3 wild hunt|Steam": 60,
   "final fantasy tactics the ivalice chronicles|Steam": 40,
@@ -61,7 +54,6 @@
   "clive barker s hellraiser revival|Steam": 25,
   "the witcher 3 wild hunt|Nintendo eShop": 30,
   "final fantasy tactics the ivalice chronicles|Nintendo eShop": 40,
-  "reanimal|Nintendo eShop": 20,
   "clive barker s hellraiser revival|Nintendo eShop": 25,
   "final fantasy resonance|Nintendo eShop": 10,
   "onimusha way of the sword|Nintendo eShop": 20,
